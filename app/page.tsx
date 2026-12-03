@@ -13,6 +13,7 @@ import {
   Check,
   FolderPlus,
   Folder,
+  Mail,
 } from 'lucide-react';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
 import { CouponCard } from '@/components/CouponCard';
@@ -54,6 +55,7 @@ function CuponeraContent() {
   const [tab, setTab] = useState<'active' | 'redeemed'>('active');
   const [loaded, setLoaded] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [lastCreatedCoupon, setLastCreatedCoupon] = useState<PersonalCoupon | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Modal crear carpeta
@@ -203,12 +205,21 @@ function CuponeraContent() {
     }
   };
 
-  const shareCouponByLink = (coupon: PersonalCoupon) => {
+  const shareCouponByWhatsApp = (coupon: PersonalCoupon) => {
     const shareUrl = buildShareUrl(coupon);
     const msg = encodeURIComponent(
       `🎟️ ¡Te regalé un cupón!\n\n*${coupon.title}*\n${coupon.description ? `"${coupon.description}"\n\n` : '\n'}Abrilo acá para guardarlo: ${shareUrl}`
     );
     window.open(`https://wa.me/?text=${msg}`, '_blank');
+  };
+
+  const shareCouponByMail = (coupon: PersonalCoupon) => {
+    const shareUrl = buildShareUrl(coupon);
+    const subject = encodeURIComponent(`🎟️ Te regalé un cupón: ${coupon.title}`);
+    const body = encodeURIComponent(
+      `¡Te regalé un cupón!\n\n${coupon.title}\n${coupon.description ? `${coupon.description}\n\n` : '\n'}Abrilo desde este enlace para guardarlo en tu cuponera:\n${shareUrl}`
+    );
+    window.location.href = `mailto:?subject=${subject}&body=${body}`;
   };
 
   const handleCreateCoupon = (e: React.FormEvent) => {
@@ -225,12 +236,13 @@ function CuponeraContent() {
     };
 
     saveCoupons([newCoupon, ...coupons]);
+    setLastCreatedCoupon(newCoupon);
+    setToast(null);
     setTitle('');
     setDescription('');
     setCategory('romance');
     setCouponFolder('');
     setShowCreate(false);
-    shareCouponByLink(newCoupon);
   };
 
   const handleRedeem = async (id: string) => {
@@ -244,6 +256,9 @@ function CuponeraContent() {
   const handleDeleteCoupon = (id: string) => {
     const updated = coupons.filter((c) => c.id !== id);
     saveCoupons(updated);
+    if (lastCreatedCoupon?.id === id) {
+      setLastCreatedCoupon(null);
+    }
   };
 
   const folderFilteredCoupons =
@@ -269,7 +284,7 @@ function CuponeraContent() {
             </div>
             <div>
               <h1 className="text-base font-extrabold text-slate-900 leading-tight">Cuponera de Parejas</h1>
-              <p className="text-[11px] text-slate-500">Creá un vale y mandalo por link</p>
+              <p className="text-[11px] text-slate-500">Creá un vale y compartilo cuando quieras</p>
             </div>
           </div>
           <button
@@ -356,6 +371,50 @@ function CuponeraContent() {
       </header>
 
       <section className="max-w-lg mx-auto p-4 space-y-4">
+        {lastCreatedCoupon && (
+          <div className="rounded-2xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-rose-900">
+                Cupón &ldquo;{lastCreatedCoupon.title}&rdquo; guardado. ¿Querés compartirlo ahora?
+              </span>
+              <button
+                onClick={() => setLastCreatedCoupon(null)}
+                className="text-slate-500 hover:text-slate-800 underline cursor-pointer shrink-0"
+              >
+                Cerrar
+              </button>
+            </div>
+            <div className="flex items-center flex-wrap gap-3">
+              <button
+                onClick={() => copyLink(lastCreatedCoupon)}
+                className="inline-flex items-center gap-1 font-bold text-slate-700 hover:text-slate-950 cursor-pointer"
+              >
+                {copiedId === lastCreatedCoupon.id ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" /> Enlace copiado
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" /> Copiar enlace
+                  </>
+                )}
+              </button>
+              <button
+                onClick={() => shareCouponByWhatsApp(lastCreatedCoupon)}
+                className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" /> WhatsApp
+              </button>
+              <button
+                onClick={() => shareCouponByMail(lastCreatedCoupon)}
+                className="inline-flex items-center gap-1 font-bold text-indigo-700 hover:underline cursor-pointer"
+              >
+                <Mail className="w-3.5 h-3.5" /> Mail
+              </button>
+            </div>
+          </div>
+        )}
+
         {toast && (
           <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs font-semibold text-emerald-800 flex items-center justify-between">
             <span>{toast}</span>
@@ -375,7 +434,7 @@ function CuponeraContent() {
                 : 'Todavía no canjeaste ningún cupón acá.'}
             </p>
             <p className="text-xs text-slate-500">
-              Tocá &ldquo;Regalar cupón&rdquo; para armar uno y enviarlo por WhatsApp.
+              Tocá &ldquo;Regalar cupón&rdquo; para armar uno y enviarlo cuando quieras.
             </p>
           </div>
         ) : (
@@ -410,10 +469,16 @@ function CuponeraContent() {
                     )}
                   </button>
                   <button
-                    onClick={() => shareCouponByLink(coupon)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                    onClick={() => shareCouponByWhatsApp(coupon)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-emerald-700 cursor-pointer"
                   >
                     <Share2 className="w-3.5 h-3.5" /> WhatsApp
+                  </button>
+                  <button
+                    onClick={() => shareCouponByMail(coupon)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-indigo-700 cursor-pointer"
+                  >
+                    <Mail className="w-3.5 h-3.5" /> Mail
                   </button>
                 </div>
               )}
@@ -554,7 +619,7 @@ function CuponeraContent() {
                 type="submit"
                 className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-xl transition cursor-pointer"
               >
-                Guardar y Enviar por WhatsApp
+                Guardar cupón
               </button>
             </form>
           </div>
