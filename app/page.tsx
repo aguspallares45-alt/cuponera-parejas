@@ -1,186 +1,320 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
-import { useSearchParams, useRouter } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { User } from '@supabase/supabase-js';
 import {
   Plus,
   Ticket,
   History,
   X,
-  Share2,
   Heart,
-  Copy,
-  Check,
   FolderPlus,
   Folder,
-  Mail,
+  Users,
+  User as UserIcon,
+  LogOut,
+  Copy,
+  Check,
+  Link2,
 } from 'lucide-react';
+import { supabase } from '../lib/supabase';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
 import { CouponCard } from '@/components/CouponCard';
 
-interface PersonalCoupon {
+interface Profile {
+  id: string;
+  email: string | null;
+  display_name: string | null;
+  couple_id: string | null;
+}
+
+interface Couple {
+  id: string;
+  name: string;
+  invite_code: string;
+}
+
+interface FolderItem {
+  id: string;
+  name: string;
+  scope: 'personal' | 'shared';
+}
+
+interface CouponItem {
   id: string;
   title: string;
   description: string;
   category: Category;
-  folder?: string;
+  scope: 'personal' | 'shared';
+  created_by: string;
+  recipient_id: string | null;
+  couple_id: string | null;
+  folder_id: string | null;
   status: 'active' | 'redeemed';
-  redeemedAt?: string;
+  redeemed_at: string | null;
 }
 
-const STORAGE_KEY = 'cuponera_parejas_v1';
-const FOLDERS_KEY = 'cuponera_parejas_folders_v1';
-
-function encodePayload(data: unknown): string {
-  const json = JSON.stringify(data);
-  return btoa(encodeURIComponent(json));
-}
-
-function decodePayload<T>(encoded: string): T | null {
-  try {
-    const json = decodeURIComponent(atob(encoded));
-    return JSON.parse(json) as T;
-  } catch {
-    return null;
+function generateInviteCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = 'AMOR-';
+  for (let i = 0; i < 4; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
   }
+  return code;
 }
 
-function CuponeraContent() {
-  const searchParams = useSearchParams();
-  const router = useRouter();
+export default function CuponeraApp() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
 
-  const [coupons, setCoupons] = useState<PersonalCoupon[]>([]);
-  const [folders, setFolders] = useState<string[]>([]);
-  const [selectedFolder, setSelectedFolder] = useState<string>('ALL');
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [partnerProfile, setPartnerProfile] = useState<Profile | null>(null);
+  const [couple, setCouple] = useState<Couple | null>(null);
+  const [folders, setFolders] = useState<FolderItem[]>([]);
+  const [coupons, setCoupons] = useState<CouponItem[]>([]);
+
+  const [scope, setScope] = useState<'shared' | 'personal'>('personal');
+  const [selectedFolderId, setSelectedFolderId] = useState<string>('ALL');
   const [tab, setTab] = useState<'active' | 'redeemed'>('active');
-  const [loaded, setLoaded] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [lastCreatedCoupon, setLastCreatedCoupon] = useState<PersonalCoupon | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
-  // Modal crear carpeta
+  const [coupleNameInput, setCoupleNameInput] = useState('Nuestra Cuponera');
+  const [inviteCodeInput, setInviteCodeInput] = useState('');
+  const [linkingCouple, setLinkingCouple] = useState(false);
+
   const [showFolderModal, setShowFolderModal] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
 
-  // Modal crear cupón
   const [showCreate, setShowCreate] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<Category>('romance');
-  const [couponFolder, setCouponFolder] = useState<string>('');
+  const [couponFolderId, setCouponFolderId] = useState<string>('');
+
+  const loadUserData = useCallback(async (currentUser: User) => {
+    const { data: prof } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', currentUser.id)
+      .maybeSingle();
+
+    if (!prof) return;
+    setProfile(prof);
+
+    if (prof.couple_id) {
+      const [
+        { data: coupleData, error: coupleError },
+        { data: members, error: membersError },
+      ] = await Promise.all([
+        supabase.from('couples').select('*').eq('id', prof.couple_id).maybeSingle(),
+        supabase.from('profiles').select('*').eq('couple_id', prof.couple_id),
+      ]);
+
+      console.log('DEBUG COUPLE:', {
+        coupleId: prof.couple_id,
+        coupleData,
+        coupleError,
+        members,
+        membersError,
+      });
+
+      if (coupleData) setCouple(coupleData);
+      const other = (members || []).find((m) => m.id !== currentUser.id) || null;
+      setPartnerProfile(other);
+      setScope('shared');
+    
+    } else {
+      setCouple(null);
+      setPartnerProfile(null);
+      setScope('personal');
+    }
+
+    const [{ data: folderRows }, { data: couponRows }] = await Promise.all([
+      supabase.from('folders').select('*').order('created_at', { ascending: true }),
+      supabase.from('coupons').select('*').order('created_at', { ascending: false }),
+    ]);
+
+    setFolders((folderRows as FolderItem[]) || []);
+    setCoupons((couponRows as CouponItem[]) || []);
+  }, []);
 
   useEffect(() => {
-    let currentCoupons: PersonalCoupon[] = [];
-    let currentFolders: string[] = [];
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      const current = session?.user ?? null;
+      setUser(current);
+      if (current) {
+        loadUserData(current).finally(() => setAuthLoading(false));
+      } else {
+        setAuthLoading(false);
+      }
+    });
 
-    try {
-      const rawCoupons = localStorage.getItem(STORAGE_KEY);
-      if (rawCoupons) currentCoupons = JSON.parse(rawCoupons);
-    } catch {
-      currentCoupons = [];
-    }
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const current = session?.user ?? null;
+      setUser(current);
+      if (current) {
+        loadUserData(current);
+      } else {
+        setProfile(null);
+        setCouple(null);
+        setPartnerProfile(null);
+        setFolders([]);
+        setCoupons([]);
+      }
+    });
 
-    try {
-      const rawFolders = localStorage.getItem(FOLDERS_KEY);
-      if (rawFolders) currentFolders = JSON.parse(rawFolders);
-    } catch {
-      currentFolders = [];
-    }
+    return () => subscription.unsubscribe();
+  }, [loadUserData]);
 
-    const sharedParam = searchParams.get('c');
-    if (sharedParam) {
-      const incoming = decodePayload<PersonalCoupon>(sharedParam);
-      if (incoming && incoming.id && incoming.title) {
-        const exists = currentCoupons.some((item) => item.id === incoming.id);
-        if (!exists) {
-          const cleanFolder = incoming.folder?.trim() || undefined;
-          currentCoupons = [
-            { ...incoming, folder: cleanFolder, status: 'active', redeemedAt: undefined },
-            ...currentCoupons,
-          ];
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(currentCoupons));
-          } catch {
-            // Ignorar error de storage
-          }
+  useEffect(() => {
+    if (!profile?.couple_id) return;
 
-          if (cleanFolder && !currentFolders.includes(cleanFolder)) {
-            currentFolders = [...currentFolders, cleanFolder];
-            try {
-              localStorage.setItem(FOLDERS_KEY, JSON.stringify(currentFolders));
-            } catch {
-              // Ignorar error de storage
-            }
-          }
-
-          setToast(`¡Recibiste un cupón: "${incoming.title}"!`);
-        } else {
-          setToast(`El cupón "${incoming.title}" ya está en tu billetera.`);
+    const channel = supabase
+      .channel(`coupons-couple-${profile.couple_id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'coupons',
+          filter: `couple_id=eq.${profile.couple_id}`,
+        },
+        () => {
+          if (user) loadUserData(user);
         }
-        router.replace('/', { scroll: false });
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [profile?.couple_id, user, loadUserData]);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthSubmitting(true);
+
+    if (authMode === 'register') {
+      const { error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: { display_name: displayName.trim() || email.split('@')[0] },
+        },
+      });
+      if (error) {
+        setAuthError(error.message);
+      } else {
+        setToast('¡Cuenta creada! Si tenés confirmación por mail activa, revisá tu bandeja.');
+      }
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        setAuthError('Email o contraseña incorrectos.');
       }
     }
 
-    setCoupons(currentCoupons);
-    setFolders(currentFolders);
-    setLoaded(true);
-  }, [searchParams, router]);
-
-  const saveCoupons = (next: PersonalCoupon[]) => {
-    setCoupons(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignorar errores de almacenamiento
-    }
+    setAuthSubmitting(false);
   };
 
-  const saveFolders = (next: string[]) => {
-    setFolders(next);
-    try {
-      localStorage.setItem(FOLDERS_KEY, JSON.stringify(next));
-    } catch {
-      // Ignorar errores de almacenamiento
-    }
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
   };
 
-  const handleCreateFolder = (e: React.FormEvent) => {
+  const handleCreateCouple = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = newFolderName.trim();
-    if (!trimmed) return;
+    if (!user) return;
+    setLinkingCouple(true);
 
-    const alreadyExists = folders.some((f) => f.toLowerCase() === trimmed.toLowerCase());
-    if (alreadyExists) {
-      setToast(`La carpeta "${trimmed}" ya existe.`);
-      setNewFolderName('');
-      setShowFolderModal(false);
+    const code = generateInviteCode();
+    const { data: createdCouple, error } = await supabase.rpc('create_couple_and_link', {
+      p_name: coupleNameInput.trim() || 'Nuestra Cuponera',
+      p_code: code,
+    });
+
+    if (error || !createdCouple) {
+      setToast('No se pudo crear el espacio de pareja.');
+      setLinkingCouple(false);
       return;
     }
 
-    const updated = [...folders, trimmed];
-    saveFolders(updated);
-    setSelectedFolder(trimmed);
+    setCouple(createdCouple);
+    setScope('shared');
+    await loadUserData(user);
+    setToast(`Espacio creado. Compartí el código ${code} con tu pareja.`);
+    setLinkingCouple(false);
+  };
+
+  const handleJoinCouple = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !inviteCodeInput.trim()) return;
+    setLinkingCouple(true);
+
+    const cleanCode = inviteCodeInput.trim().toUpperCase();
+    const { data: foundCouple, error } = await supabase.rpc('join_couple_by_code', {
+      p_code: cleanCode,
+    });
+
+    if (error || !foundCouple) {
+      setToast('No encontramos ninguna pareja con ese código.');
+      setLinkingCouple(false);
+      return;
+    }
+
+    setCouple(foundCouple);
+    setScope('shared');
+    await loadUserData(user);
+    setInviteCodeInput('');
+    setToast(`¡Te uniste a "${foundCouple.name}"!`);
+    setLinkingCouple(false);
+  };
+
+  const handleCopyInviteCode = async () => {
+    if (!couple) return;
+    await navigator.clipboard.writeText(couple.invite_code);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
+  };
+
+  const handleCreateFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !newFolderName.trim()) return;
+    if (scope === 'shared' && !profile?.couple_id) return;
+
+    const payload = {
+      name: newFolderName.trim(),
+      scope,
+      owner_id: scope === 'personal' ? user.id : null,
+      couple_id: scope === 'shared' ? profile!.couple_id : null,
+    };
+
+    const { data, error } = await supabase.from('folders').insert(payload).select().single();
+    if (!error && data) {
+      setFolders((prev) => [...prev, data as FolderItem]);
+      setSelectedFolderId(data.id);
+    }
     setNewFolderName('');
     setShowFolderModal(false);
   };
 
-  const handleDeleteFolder = (folderToDelete: string) => {
-    const updatedFolders = folders.filter((f) => f !== folderToDelete);
-    saveFolders(updatedFolders);
-
-    const updatedCoupons = coupons.map((c) =>
-      c.folder === folderToDelete ? { ...c, folder: undefined } : c
-    );
-    saveCoupons(updatedCoupons);
-
-    if (selectedFolder === folderToDelete) {
-      setSelectedFolder('ALL');
-    }
-  };
-
-  const openCreateModal = () => {
-    setCouponFolder(selectedFolder !== 'ALL' ? selectedFolder : '');
-    setShowCreate(true);
+  const handleDeleteFolder = async (folderId: string) => {
+    await supabase.from('folders').delete().eq('id', folderId);
+    setFolders((prev) => prev.filter((f) => f.id !== folderId));
+    setCoupons((prev) => prev.map((c) => (c.folder_id === folderId ? { ...c, folder_id: null } : c)));
+    if (selectedFolderId === folderId) setSelectedFolderId('ALL');
   };
 
   const applyTemplate = (tpl: CouponTemplate) => {
@@ -189,84 +323,87 @@ function CuponeraContent() {
     setCategory(tpl.category);
   };
 
-  const buildShareUrl = (coupon: PersonalCoupon) => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-    return `${origin}/?c=${encodePayload(coupon)}`;
-  };
-
-  const copyLink = async (coupon: PersonalCoupon) => {
-    const url = buildShareUrl(coupon);
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedId(coupon.id);
-      setTimeout(() => setCopiedId(null), 2000);
-    } catch {
-      setToast(`Link: ${url}`);
-    }
-  };
-
-  const shareCouponByWhatsApp = (coupon: PersonalCoupon) => {
-    const shareUrl = buildShareUrl(coupon);
-    const msg = encodeURIComponent(
-      `🎟️ ¡Te regalé un cupón!\n\n*${coupon.title}*\n${coupon.description ? `"${coupon.description}"\n\n` : '\n'}Abrilo acá para guardarlo: ${shareUrl}`
-    );
-    window.open(`https://wa.me/?text=${msg}`, '_blank');
-  };
-
-  const shareCouponByMail = (coupon: PersonalCoupon) => {
-    const shareUrl = buildShareUrl(coupon);
-    const subject = encodeURIComponent(`🎟️ Te regalé un cupón: ${coupon.title}`);
-    const body = encodeURIComponent(
-      `¡Te regalé un cupón!\n\n${coupon.title}\n${coupon.description ? `${coupon.description}\n\n` : '\n'}Abrilo desde este enlace para guardarlo en tu cuponera:\n${shareUrl}`
-    );
-    window.location.href = `mailto:?subject=${subject}&body=${body}`;
-  };
-
-  const handleCreateCoupon = (e: React.FormEvent) => {
+  const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!user || !title.trim()) return;
+    if (scope === 'shared' && !profile?.couple_id) {
+      setToast('Primero creá o unite a un espacio de pareja.');
+      return;
+    }
 
-    const newCoupon: PersonalCoupon = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    const payload = {
       title: title.trim(),
       description: description.trim(),
       category,
-      folder: couponFolder || undefined,
+      scope,
+      created_by: user.id,
+      recipient_id: scope === 'shared' ? partnerProfile?.id || null : user.id,
+      couple_id: scope === 'shared' ? profile?.couple_id : null,
+      folder_id: couponFolderId || null,
       status: 'active',
     };
 
-    saveCoupons([newCoupon, ...coupons]);
-    setLastCreatedCoupon(newCoupon);
-    setToast(null);
+    const { data, error } = await supabase.from('coupons').insert(payload).select().single();
+    if (!error && data) {
+      setCoupons((prev) => [data as CouponItem, ...prev]);
+      setToast(
+        scope === 'shared'
+          ? '¡Cupón enviado al espacio compartido de la pareja!'
+          : 'Cupón guardado en tu perfil individual.'
+      );
+    }
+
     setTitle('');
     setDescription('');
     setCategory('romance');
-    setCouponFolder('');
+    setCouponFolderId('');
     setShowCreate(false);
+  };
+
+  const handleSendPersonalToPartner = async (couponId: string) => {
+    if (!profile?.couple_id) {
+      setToast('Vinculá tu pareja primero en la pestaña "Nuestra Pareja".');
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('coupons')
+      .update({
+        scope: 'shared',
+        couple_id: profile.couple_id,
+        recipient_id: partnerProfile?.id || null,
+        folder_id: null,
+      })
+      .eq('id', couponId)
+      .select()
+      .single();
+
+    if (!error && data) {
+      setCoupons((prev) => prev.map((c) => (c.id === couponId ? (data as CouponItem) : c)));
+      setToast('¡Cupón pasado a Nuestra Pareja!');
+    }
   };
 
   const handleRedeem = async (id: string) => {
     const nowIso = new Date().toISOString();
-    const updated = coupons.map((c) =>
-      c.id === id ? { ...c, status: 'redeemed' as const, redeemedAt: nowIso } : c
-    );
-    saveCoupons(updated);
-  };
+    const { data, error } = await supabase
+      .from('coupons')
+      .update({ status: 'redeemed', redeemed_at: nowIso })
+      .eq('id', id)
+      .select()
+      .single();
 
-  const handleDeleteCoupon = (id: string) => {
-    const updated = coupons.filter((c) => c.id !== id);
-    saveCoupons(updated);
-    if (lastCreatedCoupon?.id === id) {
-      setLastCreatedCoupon(null);
+    if (!error && data) {
+      setCoupons((prev) => prev.map((c) => (c.id === id ? (data as CouponItem) : c)));
     }
   };
 
-  const folderFilteredCoupons =
-    selectedFolder === 'ALL' ? coupons : coupons.filter((c) => c.folder === selectedFolder);
+  const handleDeleteCoupon = async (id: string) => {
+    await supabase.from('coupons').delete().eq('id', id);
+    setCoupons((prev) => prev.filter((c) => c.id !== id));
+  };
 
-  const visibleCoupons = folderFilteredCoupons.filter((c) => c.status === tab);
-
-  if (!loaded) {
+  if (authLoading) {
     return (
       <main className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
         <p className="text-slate-600 font-medium">Cargando cuponera...</p>
@@ -274,147 +411,256 @@ function CuponeraContent() {
     );
   }
 
+  if (!user) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
+        <div className="w-full max-w-sm bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-5">
+          <div className="text-center space-y-1">
+            <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-2">
+              <Heart className="w-6 h-6 fill-rose-600" />
+            </div>
+            <h1 className="text-xl font-extrabold text-slate-900">Cuponera de Parejas</h1>
+            <p className="text-xs text-slate-500">
+              Iniciá sesión para entrar a tu perfil y tu espacio compartido
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setAuthMode('login')}
+              className={`py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
+                authMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+              }`}
+            >
+              Ingresar
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuthMode('register')}
+              className={`py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
+                authMode === 'register' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+              }`}
+            >
+              Crear cuenta
+            </button>
+          </div>
+
+          <form onSubmit={handleAuthSubmit} className="space-y-3">
+            {authMode === 'register' && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Tu nombre o apodo</label>
+                <input
+                  type="text"
+                  required
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="Ej: Agus"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Email</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="tu@email.com"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Contraseña</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Mínimo 6 caracteres"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+
+            {authError && <p className="text-xs font-semibold text-red-600">{authError}</p>}
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-xl transition cursor-pointer"
+            >
+              {authSubmitting
+                ? 'Procesando...'
+                : authMode === 'login'
+                ? 'Entrar a mi cuponera'
+                : 'Registrarme'}
+            </button>
+          </form>
+        </div>
+      </main>
+    );
+  }
+
+  const scopedFolders = folders.filter((f) => f.scope === scope);
+  const scopedCoupons = coupons.filter((c) => c.scope === scope);
+  const folderFilteredCoupons =
+    selectedFolderId === 'ALL'
+      ? scopedCoupons
+      : scopedCoupons.filter((c) => c.folder_id === selectedFolderId);
+  const visibleCoupons = folderFilteredCoupons.filter((c) => c.status === tab);
+
   return (
     <main className="min-h-screen bg-slate-50 pb-24">
-      <header className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-3.5">
+      <header className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-3">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
               <Heart className="w-4 h-4 fill-rose-600" />
             </div>
             <div>
-              <h1 className="text-base font-extrabold text-slate-900 leading-tight">Cuponera de Parejas</h1>
-              <p className="text-[11px] text-slate-500">Creá un vale y compartilo cuando quieras</p>
+              <h1 className="text-sm font-extrabold text-slate-900 leading-tight">
+                {scope === 'shared'
+                  ? couple?.name || 'Nuestra Pareja'
+                  : `Perfil de ${profile?.display_name || user?.user_metadata?.display_name || user?.email?.split('@')[0] || ''}`}
+              </h1>
+              <p className="text-[11px] text-slate-500">
+                {scope === 'shared'
+                  ? partnerProfile
+                    ? `Conectado con ${partnerProfile.display_name || partnerProfile.email}`
+                    : 'Esperando que tu pareja se una con el código'
+                  : 'Tus cupones personales y borradores'}
+              </p>
             </div>
           </div>
+
+          <div className="flex items-center gap-1.5">
+            {!(scope === 'shared' && !couple) && (
+              <button
+                onClick={() => {
+                  setCouponFolderId(selectedFolderId !== 'ALL' ? selectedFolderId : '');
+                  setShowCreate(true);
+                }}
+                className="flex items-center gap-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> {scope === 'shared' ? 'Regalar' : 'Nuevo'}
+              </button>
+            )}
+            <button
+              onClick={handleSignOut}
+              title="Cerrar sesión"
+              className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="max-w-lg mx-auto grid grid-cols-2 gap-2 mt-3 bg-rose-50/70 border border-rose-100 p-1 rounded-xl">
           <button
-            onClick={openCreateModal}
-            className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold px-3.5 py-2 rounded-xl transition cursor-pointer"
+            onClick={() => {
+              setScope('shared');
+              setSelectedFolderId('ALL');
+            }}
+            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              scope === 'shared' ? 'bg-rose-600 text-white shadow-sm' : 'text-rose-900/70 hover:text-rose-900'
+            }`}
           >
-            <Plus className="w-4 h-4" /> Regalar cupón
+            <Users className="w-3.5 h-3.5" /> Nuestra Pareja
+          </button>
+          <button
+            onClick={() => {
+              setScope('personal');
+              setSelectedFolderId('ALL');
+            }}
+            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              scope === 'personal' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <UserIcon className="w-3.5 h-3.5" /> Mi Perfil
           </button>
         </div>
 
-        {/* Barra de carpetas personalizadas */}
-        <div className="max-w-lg mx-auto flex items-center gap-2 mt-3 overflow-x-auto pb-1">
-          <button
-            onClick={() => setSelectedFolder('ALL')}
-            className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
-              selectedFolder === 'ALL'
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
-            }`}
-          >
-            Todas ({coupons.length})
-          </button>
-
-          {folders.map((folderName) => {
-            const count = coupons.filter((c) => c.folder === folderName).length;
-            const isSelected = selectedFolder === folderName;
-            return (
-              <div
-                key={folderName}
-                className={`shrink-0 inline-flex items-center rounded-full border text-xs font-bold transition ${
-                  isSelected
-                    ? 'bg-rose-600 text-white border-rose-600'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-rose-300'
+        {!(scope === 'shared' && !couple) && (
+          <>
+            <div className="max-w-lg mx-auto flex items-center gap-2 mt-2.5 overflow-x-auto pb-1">
+              <button
+                onClick={() => setSelectedFolderId('ALL')}
+                className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
+                  selectedFolderId === 'ALL'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-600 border-slate-200'
                 }`}
               >
-                <button
-                  onClick={() => setSelectedFolder(folderName)}
-                  className="inline-flex items-center gap-1 pl-3 pr-2 py-1.5 cursor-pointer"
-                >
-                  <Folder className="w-3 h-3" /> {folderName} ({count})
-                </button>
-                <button
-                  onClick={() => handleDeleteFolder(folderName)}
-                  title={`Eliminar carpeta ${folderName}`}
-                  className={`pr-2 pl-0.5 py-1.5 rounded-r-full cursor-pointer ${
-                    isSelected ? 'text-rose-200 hover:text-white' : 'text-slate-400 hover:text-red-600'
-                  }`}
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            );
-          })}
+                Todas ({scopedCoupons.length})
+              </button>
 
-          <button
-            onClick={() => setShowFolderModal(true)}
-            className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold border border-dashed border-slate-300 text-slate-600 hover:border-rose-400 hover:text-rose-600 bg-slate-50 transition cursor-pointer"
-          >
-            <FolderPlus className="w-3.5 h-3.5" /> Nueva carpeta
-          </button>
-        </div>
+              {scopedFolders.map((folder) => {
+                const count = scopedCoupons.filter((c) => c.folder_id === folder.id).length;
+                const isSelected = selectedFolderId === folder.id;
+                return (
+                  <div
+                    key={folder.id}
+                    className={`shrink-0 inline-flex items-center rounded-full border text-xs font-bold transition ${
+                      isSelected
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'bg-white text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    <button
+                      onClick={() => setSelectedFolderId(folder.id)}
+                      className="inline-flex items-center gap-1 pl-3 pr-2 py-1 cursor-pointer"
+                    >
+                      <Folder className="w-3 h-3" /> {folder.name} ({count})
+                    </button>
+                    <button
+                      onClick={() => handleDeleteFolder(folder.id)}
+                      className={`pr-2 pl-0.5 py-1 rounded-r-full cursor-pointer ${
+                        isSelected ? 'text-rose-200 hover:text-white' : 'text-slate-400 hover:text-red-600'
+                      }`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
 
-        {/* Pestañas Disponibles / Canjeados */}
-        <div className="max-w-lg mx-auto grid grid-cols-2 gap-2 mt-2.5 bg-slate-100 p-1 rounded-xl">
-          <button
-            onClick={() => setTab('active')}
-            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              tab === 'active' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-            }`}
-          >
-            <Ticket className="w-3.5 h-3.5" /> Disponibles (
-            {folderFilteredCoupons.filter((c) => c.status === 'active').length})
-          </button>
-          <button
-            onClick={() => setTab('redeemed')}
-            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              tab === 'redeemed' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-            }`}
-          >
-            <History className="w-3.5 h-3.5" /> Canjeados (
-            {folderFilteredCoupons.filter((c) => c.status === 'redeemed').length})
-          </button>
-        </div>
+              <button
+                onClick={() => setShowFolderModal(true)}
+                className="shrink-0 inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold border border-dashed border-slate-300 text-slate-600 hover:border-rose-400 hover:text-rose-600 bg-slate-50 cursor-pointer"
+              >
+                <FolderPlus className="w-3.5 h-3.5" /> Nueva carpeta
+              </button>
+            </div>
+
+            <div className="max-w-lg mx-auto grid grid-cols-2 gap-2 mt-2 bg-slate-100 p-1 rounded-xl">
+              <button
+                onClick={() => setTab('active')}
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  tab === 'active' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                }`}
+              >
+                <Ticket className="w-3.5 h-3.5" /> Disponibles (
+                {folderFilteredCoupons.filter((c) => c.status === 'active').length})
+              </button>
+              <button
+                onClick={() => setTab('redeemed')}
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  tab === 'redeemed' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" /> Canjeados (
+                {folderFilteredCoupons.filter((c) => c.status === 'redeemed').length})
+              </button>
+            </div>
+          </>
+        )}
       </header>
 
       <section className="max-w-lg mx-auto p-4 space-y-4">
-        {lastCreatedCoupon && (
-          <div className="rounded-2xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-slate-800 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-rose-900">
-                Cupón &ldquo;{lastCreatedCoupon.title}&rdquo; guardado. ¿Querés compartirlo ahora?
-              </span>
-              <button
-                onClick={() => setLastCreatedCoupon(null)}
-                className="text-slate-500 hover:text-slate-800 underline cursor-pointer shrink-0"
-              >
-                Cerrar
-              </button>
-            </div>
-            <div className="flex items-center flex-wrap gap-3">
-              <button
-                onClick={() => copyLink(lastCreatedCoupon)}
-                className="inline-flex items-center gap-1 font-bold text-slate-700 hover:text-slate-950 cursor-pointer"
-              >
-                {copiedId === lastCreatedCoupon.id ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600" /> Enlace copiado
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" /> Copiar enlace
-                  </>
-                )}
-              </button>
-              <button
-                onClick={() => shareCouponByWhatsApp(lastCreatedCoupon)}
-                className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline cursor-pointer"
-              >
-                <Share2 className="w-3.5 h-3.5" /> WhatsApp
-              </button>
-              <button
-                onClick={() => shareCouponByMail(lastCreatedCoupon)}
-                className="inline-flex items-center gap-1 font-bold text-indigo-700 hover:underline cursor-pointer"
-              >
-                <Mail className="w-3.5 h-3.5" /> Mail
-              </button>
-            </div>
-          </div>
-        )}
-
         {toast && (
           <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs font-semibold text-emerald-800 flex items-center justify-between">
             <span>{toast}</span>
@@ -424,75 +670,147 @@ function CuponeraContent() {
           </div>
         )}
 
-        {visibleCoupons.length === 0 ? (
+        {scope === 'shared' && couple && !partnerProfile && (
+          <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-2">
+            <p className="text-xs font-bold text-amber-900">
+              Compartí este código con tu pareja para vincular sus cuentas:
+            </p>
+            <div className="flex items-center justify-between bg-white border border-amber-300 rounded-xl px-3.5 py-2">
+              <span className="font-mono text-base font-extrabold tracking-widest text-slate-900">
+                {couple.invite_code}
+              </span>
+              <button
+                onClick={handleCopyInviteCode}
+                className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+              >
+                {copiedCode ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" /> Copiado
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" /> Copiar código
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {scope === 'shared' && !couple ? (
+          <div className="space-y-4">
+            <div className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+              <div className="flex items-center gap-2 text-rose-600">
+                <Heart className="w-5 h-5 fill-rose-600" />
+                <h2 className="text-base font-extrabold text-slate-900">Crear espacio de pareja</h2>
+              </div>
+              <p className="text-xs text-slate-500">
+                Armá el espacio compartido y te damos un código para que tu pareja se conecte desde su cuenta.
+              </p>
+              <form onSubmit={handleCreateCouple} className="space-y-2.5">
+                <input
+                  type="text"
+                  value={coupleNameInput}
+                  onChange={(e) => setCoupleNameInput(e.target.value)}
+                  placeholder="Nombre de la cuponera (ej: Agus y ...)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+                <button
+                  type="submit"
+                  disabled={linkingCouple}
+                  className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
+                >
+                  Generar código de pareja
+                </button>
+              </form>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+              <div className="flex items-center gap-2 text-slate-800">
+                <Link2 className="w-5 h-5" />
+                <h2 className="text-base font-extrabold text-slate-900">Ya tengo un código</h2>
+              </div>
+              <p className="text-xs text-slate-500">
+                Si tu pareja ya creó el espacio, pegá acá el código que te pasó.
+              </p>
+              <form onSubmit={handleJoinCouple} className="flex gap-2">
+                <input
+                  type="text"
+                  required
+                  value={inviteCodeInput}
+                  onChange={(e) => setInviteCodeInput(e.target.value)}
+                  placeholder="AMOR-XXXX"
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase text-slate-900"
+                />
+                <button
+                  type="submit"
+                  disabled={linkingCouple}
+                  className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-4 py-2 rounded-xl text-sm transition cursor-pointer"
+                >
+                  Unirme
+                </button>
+              </form>
+            </div>
+          </div>
+        ) : visibleCoupons.length === 0 ? (
           <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-2">
             <p className="text-sm font-bold text-slate-700">
               {tab === 'active'
-                ? selectedFolder === 'ALL'
-                  ? 'Todavía no tenés cupones en tu billetera.'
-                  : `No hay cupones disponibles en "${selectedFolder}".`
-                : 'Todavía no canjeaste ningún cupón acá.'}
+                ? scope === 'shared'
+                  ? 'Todavía no hay cupones en el espacio de pareja.'
+                  : 'Todavía no tenés cupones en tu perfil individual.'
+                : 'Todavía no hay cupones canjeados acá.'}
             </p>
             <p className="text-xs text-slate-500">
-              Tocá &ldquo;Regalar cupón&rdquo; para armar uno y enviarlo cuando quieras.
+              {scope === 'shared'
+                ? 'Tocá "Regalar" para mandarle un cupón directo a tu pareja.'
+                : 'Creá un cupón personal y cuando quieras pasalo a tu pareja con un toque.'}
             </p>
           </div>
         ) : (
-          visibleCoupons.map((coupon) => (
-            <div key={coupon.id} className="space-y-1.5">
+          visibleCoupons.map((coupon) => {
+            const folderObj = folders.find((f) => f.id === coupon.folder_id);
+            const isCreatedByMe = coupon.created_by === user.id;
+            const canRedeem = scope === 'personal' ? true : !isCreatedByMe;
+            const authorLabel =
+              scope === 'shared'
+                ? isCreatedByMe
+                  ? 'Regalado por vos'
+                  : `De ${partnerProfile?.display_name || 'tu pareja'}`
+                : undefined;
+
+            return (
               <CouponCard
+                key={coupon.id}
                 id={coupon.id}
                 title={coupon.title}
                 description={coupon.description}
                 category={coupon.category}
-                folder={coupon.folder}
+                folder={folderObj?.name}
                 status={coupon.status}
-                isMine={true}
-                redeemedAt={coupon.redeemedAt}
+                canRedeem={canRedeem}
+                authorLabel={authorLabel}
+                redeemedAt={coupon.redeemed_at || undefined}
                 onRedeem={handleRedeem}
-                onDelete={handleDeleteCoupon}
+                onDelete={isCreatedByMe ? handleDeleteCoupon : undefined}
+                onSendToPartner={
+                  scope === 'personal' && coupon.status === 'active' && couple
+                    ? handleSendPersonalToPartner
+                    : undefined
+                }
               />
-              {coupon.status === 'active' && (
-                <div className="flex items-center justify-end gap-4 pr-1">
-                  <button
-                    onClick={() => copyLink(coupon)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
-                  >
-                    {copiedId === coupon.id ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" /> Copiado
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" /> Copiar enlace
-                      </>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => shareCouponByWhatsApp(coupon)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-emerald-700 cursor-pointer"
-                  >
-                    <Share2 className="w-3.5 h-3.5" /> WhatsApp
-                  </button>
-                  <button
-                    onClick={() => shareCouponByMail(coupon)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-indigo-700 cursor-pointer"
-                  >
-                    <Mail className="w-3.5 h-3.5" /> Mail
-                  </button>
-                </div>
-              )}
-            </div>
-          ))
+            );
+          })
         )}
       </section>
 
-      {/* Modal crear carpeta */}
       {showFolderModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-extrabold text-slate-900">Nueva carpeta</h2>
+              <h2 className="text-base font-extrabold text-slate-900">
+                Nueva carpeta ({scope === 'shared' ? 'Pareja' : 'Personal'})
+              </h2>
               <button
                 onClick={() => setShowFolderModal(false)}
                 className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
@@ -501,18 +819,15 @@ function CuponeraContent() {
               </button>
             </div>
             <form onSubmit={handleCreateFolder} className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Nombre de la carpeta</label>
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  placeholder="Ej: Amor, Finde, Amigos..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                />
-              </div>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder="Ej: Amor, Finde, Escapada..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
               <button
                 type="submit"
                 className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 rounded-xl transition cursor-pointer"
@@ -524,12 +839,13 @@ function CuponeraContent() {
         </div>
       )}
 
-      {/* Modal crear cupón */}
       {showCreate && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-slate-900">Regalar Cupón</h2>
+              <h2 className="text-lg font-extrabold text-slate-900">
+                {scope === 'shared' ? 'Regalar Cupón a mi Pareja' : 'Nuevo Cupón Personal'}
+              </h2>
               <button
                 onClick={() => setShowCreate(false)}
                 className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
@@ -601,14 +917,14 @@ function CuponeraContent() {
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Carpeta (opcional)</label>
                   <select
-                    value={couponFolder}
-                    onChange={(e) => setCouponFolder(e.target.value)}
+                    value={couponFolderId}
+                    onChange={(e) => setCouponFolderId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
                   >
                     <option value="">Sin carpeta</option>
-                    {folders.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
+                    {scopedFolders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
                       </option>
                     ))}
                   </select>
@@ -619,26 +935,12 @@ function CuponeraContent() {
                 type="submit"
                 className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-xl transition cursor-pointer"
               >
-                Guardar cupón
+                {scope === 'shared' ? 'Enviar cupón a mi pareja' : 'Guardar en Mi Perfil'}
               </button>
             </form>
           </div>
         </div>
       )}
     </main>
-  );
-}
-
-export default function CuponeraParejasPage() {
-  return (
-    <Suspense
-      fallback={
-        <main className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
-          <p className="text-slate-600 font-medium">Cargando cuponera...</p>
-        </main>
-      }
-    >
-      <CuponeraContent />
-    </Suspense>
   );
 }

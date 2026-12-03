@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { CheckCircle2, Sparkles, Clock, Share2, Folder, Trash2 } from 'lucide-react';
+import { CheckCircle2, Sparkles, Clock, Share2, Folder, Trash2, Send } from 'lucide-react';
 import { Category } from '@/lib/templates';
 
 interface CouponProps {
@@ -11,10 +11,12 @@ interface CouponProps {
   category: Category;
   folder?: string;
   status: 'active' | 'redeemed';
-  isMine: boolean;
+  canRedeem: boolean;
+  authorLabel?: string;
   redeemedAt?: string;
   onRedeem?: (id: string) => Promise<void>;
   onDelete?: (id: string) => void;
+  onSendToPartner?: (id: string) => Promise<void>;
 }
 
 const CATEGORY_STYLES: Record<Category, { bg: string; badge: string; label: string }> = {
@@ -32,10 +34,12 @@ export function CouponCard({
   category,
   folder,
   status,
-  isMine,
+  canRedeem,
+  authorLabel,
   redeemedAt,
   onRedeem,
   onDelete,
+  onSendToPartner,
 }: CouponProps) {
   const [loading, setLoading] = useState(false);
   const style = CATEGORY_STYLES[category] || CATEGORY_STYLES.romance;
@@ -47,6 +51,13 @@ export function CouponCard({
       navigator.vibrate([50, 30, 80]);
     }
     await onRedeem(id);
+    setLoading(false);
+  };
+
+  const handleSend = async () => {
+    if (!onSendToPartner || loading) return;
+    setLoading(true);
+    await onSendToPartner(id);
     setLoading(false);
   };
 
@@ -76,6 +87,11 @@ export function CouponCard({
               <Folder className="w-3 h-3 text-slate-500" /> {folder}
             </span>
           )}
+          {authorLabel && (
+            <span className="text-[11px] font-semibold text-slate-600 bg-white/70 px-2 py-0.5 rounded-full">
+              {authorLabel}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -97,12 +113,12 @@ export function CouponCard({
       </div>
 
       <h3 className="text-lg font-extrabold text-slate-900 leading-tight">{title}</h3>
-      {description && <p className="text-sm text-slate-600 mt-1 mb-4">{description}</p>}
+      <p className="text-sm text-slate-600 mt-1 mb-4 min-h-[2.5rem]">{description}</p>
 
       <div className="border-t-2 border-dashed border-slate-300/80 my-3" />
 
-      <div className="flex items-center justify-between pt-1">
-        {status === 'active' && isMine ? (
+      <div className="flex flex-col gap-2 pt-1">
+        {status === 'active' && canRedeem && (
           <button
             onClick={handleRedeem}
             disabled={loading}
@@ -111,7 +127,26 @@ export function CouponCard({
             <Sparkles className="w-4 h-4 text-amber-400" />
             {loading ? 'Canjeando...' : 'Canjear Cupón Ahora'}
           </button>
-        ) : status === 'redeemed' ? (
+        )}
+
+        {status === 'active' && !canRedeem && (
+          <span className="text-xs font-medium text-slate-500 italic text-center py-1">
+            Regalado por vos · Esperando que lo canjee tu pareja
+          </span>
+        )}
+
+        {status === 'active' && onSendToPartner && (
+          <button
+            onClick={handleSend}
+            disabled={loading}
+            className="w-full flex items-center justify-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold py-2 px-3 rounded-xl transition cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            {loading ? 'Enviando...' : 'Enviar a mi pareja'}
+          </button>
+        )}
+
+        {status === 'redeemed' && (
           <div className="w-full flex items-center justify-between text-xs text-slate-500">
             <span className="flex items-center gap-1">
               <Clock className="w-3.5 h-3.5" />
@@ -124,8 +159,6 @@ export function CouponCard({
               <Share2 className="w-3.5 h-3.5" /> Avisar por WhatsApp
             </button>
           </div>
-        ) : (
-          <span className="text-xs font-medium text-slate-500 italic">Cupón disponible</span>
         )}
       </div>
     </div>
