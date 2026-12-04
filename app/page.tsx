@@ -25,7 +25,6 @@ import {
   Download,
   Calendar,
   MessageSquareQuote,
-  CheckCircle2,
   Clock,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -84,7 +83,7 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-type OwnershipFilter = 'ALL' | 'FOR_ME' | 'MINE';
+type OwnershipFilter = 'ALL' | 'FOR_ME' | 'MINE' | 'HISTORY';
 type CategoryFilter = 'ALL' | Category;
 
 const CATEGORY_OPTIONS: { value: Category; label: string; badgeClass: string }[] = [
@@ -113,23 +112,14 @@ function getCategoryMeta(cat: Category) {
   return CATEGORY_OPTIONS.find((c) => c.value === cat) || CATEGORY_OPTIONS[0];
 }
 
-function formatDayGroupLabel(isoString?: string | null): string {
-  if (!isoString) return 'Sin fecha registrada';
+function formatDateLabel(isoString?: string | null): string {
+  if (!isoString) return 'Sin fecha';
   const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return 'Sin fecha registrada';
-
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const targetStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const diffDays = Math.round((todayStart - targetStart) / (1000 * 60 * 60 * 24));
-
-  if (diffDays === 0) return 'Hoy';
-  if (diffDays === 1) return 'Ayer';
-
+  if (Number.isNaN(date.getTime())) return 'Sin fecha';
   return date.toLocaleDateString('es-AR', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
   });
 }
 
@@ -201,9 +191,9 @@ export default function CuponeraApp() {
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState<string>('ALL');
-  const [tab, setTab] = useState<'active' | 'redeemed'>('active');
   const [toast, setToast] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
 
   const [coupleNameInput, setCoupleNameInput] = useState('Nuestra Cuponera');
   const [inviteCodeInput, setInviteCodeInput] = useState('');
@@ -351,7 +341,8 @@ export default function CuponeraApp() {
     const fallbackProfile: Profile = prof || {
       id: currentUser.id,
       email: currentUser.email ?? null,
-      display_name: currentUser.user_metadata?.display_name || currentUser.email?.split('@')[0] || 'Usuario',
+      display_name:
+        currentUser.user_metadata?.display_name || currentUser.email?.split('@')[0] || 'Usuario',
       couple_id: null,
       avatar_emoji: '❤️',
       avatar_color: 'rose',
@@ -382,7 +373,6 @@ export default function CuponeraApp() {
     const typedCouples = (coupleRows as Couple[]) || [];
     const typedProfiles = (profileRows as Profile[]) || [];
 
-    // Garantizar que el perfil actual siempre esté presente en la lista de perfiles relacionados
     const mergedProfiles = typedProfiles.some((p) => p.id === currentUser.id)
       ? typedProfiles
       : [fallbackProfile, ...typedProfiles];
@@ -394,7 +384,6 @@ export default function CuponeraApp() {
         ? fallbackProfile.couple_id
         : typedCouples[0]?.id || null;
 
-    // Si hay un espacio activo pero no existe fila de membresía para el usuario, la sincronizamos
     let finalMembers = typedMembers;
     if (
       candidateId &&
@@ -874,6 +863,7 @@ export default function CuponeraApp() {
     const { data, error } = await supabase.from('coupons').insert(payload).select().single();
     if (!error && data) {
       setCoupons((prev) => [data as CouponItem, ...prev]);
+      if (ownershipFilter === 'HISTORY') setOwnershipFilter('ALL');
       if (scope === 'shared' && activeCoupleId) {
         triggerCouplePush(
           activeCoupleId,
@@ -982,6 +972,29 @@ export default function CuponeraApp() {
   const handleDeleteCoupon = async (id: string) => {
     await supabase.from('coupons').delete().eq('id', id);
     setCoupons((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const handleClearHistory = async () => {
+    if (!user || visibleCoupons.length === 0) return;
+
+    const confirmed = window.confirm(
+      `¿Seguro que querés borrar ${visibleCoupons.length} ${
+        visibleCoupons.length === 1 ? 'cupón del historial' : 'cupones del historial'
+      }? Esta acción no se puede deshacer.`
+    );
+    if (!confirmed) return;
+
+    setClearingHistory(true);
+    const idsToDelete = visibleCoupons.map((c) => c.id);
+    const { error } = await supabase.from('coupons').delete().in('id', idsToDelete);
+
+    if (error) {
+      setToast('No se pudo borrar el historial.');
+    } else {
+      setCoupons((prev) => prev.filter((c) => !idsToDelete.includes(c.id)));
+      setToast('Historial borrado.');
+    }
+    setClearingHistory(false);
   };
 
   if (authLoading) {
@@ -1094,7 +1107,15 @@ export default function CuponeraApp() {
     scope === 'personal' ? c.scope === 'personal' : c.scope === 'shared' && c.couple_id === activeCoupleId
   );
 
-  const ownershipFilteredCoupons = scopedCoupons.filter((c) => {
+  const activeScopedCoupons = scopedCoupons.filter((c) => c.status === 'active');
+  const historyScopedCoupons = scopedCoupons.filter((c) => c.status === 'redeemed');
+
+  const isHistoryView = ownershipFilter === 'HISTORY';
+
+  const basePool = isHistoryView ? historyScopedCoupons : activeScopedCoupons;
+
+  const ownershipFilteredCoupons = basePool.filter((c) => {
+    if (isHistoryView) return true;
     if (ownershipFilter === 'MINE') return c.created_by === user.id;
     if (ownershipFilter === 'FOR_ME') {
       return scope === 'shared' ? c.created_by !== user.id : c.created_by === user.id;
@@ -1107,44 +1128,25 @@ export default function CuponeraApp() {
       ? ownershipFilteredCoupons
       : ownershipFilteredCoupons.filter((c) => c.folder_id === selectedFolderId);
 
-  const categoryAndSearchFiltered = folderFilteredCoupons.filter((c) => {
-    if (categoryFilter !== 'ALL' && c.category !== categoryFilter) return false;
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      c.title.toLowerCase().includes(q) ||
-      (c.description && c.description.toLowerCase().includes(q)) ||
-      (c.redemption_note && c.redemption_note.toLowerCase().includes(q))
-    );
-  });
-
-  const visibleCoupons = categoryAndSearchFiltered
-    .filter((c) => c.status === tab)
+  const visibleCoupons = folderFilteredCoupons
+    .filter((c) => {
+      if (categoryFilter !== 'ALL' && c.category !== categoryFilter) return false;
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        c.title.toLowerCase().includes(q) ||
+        (c.description && c.description.toLowerCase().includes(q)) ||
+        (c.redemption_note && c.redemption_note.toLowerCase().includes(q))
+      );
+    })
     .sort((a, b) => {
-      if (tab === 'redeemed') {
+      if (isHistoryView) {
         const timeA = a.redeemed_at ? new Date(a.redeemed_at).getTime() : 0;
         const timeB = b.redeemed_at ? new Date(b.redeemed_at).getTime() : 0;
         return timeB - timeA;
       }
       return 0;
     });
-
-  // Agrupación por día para la bitácora de historial (tab === 'redeemed')
-  const redeemedGroups: { dateLabel: string; items: CouponItem[] }[] = [];
-  if (tab === 'redeemed') {
-    for (const item of visibleCoupons) {
-      const label = formatDayGroupLabel(item.redeemed_at);
-      const lastGroup = redeemedGroups[redeemedGroups.length - 1];
-      if (lastGroup && lastGroup.dateLabel === label) {
-        lastGroup.items.push(item);
-      } else {
-        redeemedGroups.push({ dateLabel: label, items: [item] });
-      }
-    }
-  }
-
-  const redeemedByMeCount = visibleCoupons.filter((c) => c.redeemed_by === user.id).length;
-  const redeemedByOthersCount = visibleCoupons.length - redeemedByMeCount;
 
   const memberNames = otherMembers
     .map((m) => m.display_name || m.email || 'Integrante')
@@ -1242,7 +1244,7 @@ export default function CuponeraApp() {
         </div>
 
         {scope === 'shared' && couples.length > 1 && (
-          <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 overflow-x-auto pb-1">
+          <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
             {couples.map((c) => {
               const isCurrent = c.id === activeCoupleId;
               const unread = getUnreadCountForCouple(c.id);
@@ -1270,36 +1272,60 @@ export default function CuponeraApp() {
 
         {!(scope === 'shared' && !activeCouple) && (
           <>
-            {scope === 'shared' && (
-              <div className="max-w-lg mx-auto grid grid-cols-3 gap-1.5 mt-2 bg-slate-100 p-1 rounded-xl">
+            {/* FILA DE FILTROS CON "HISTORIAL" AL LADO DE "TUYOS" */}
+            <div className="max-w-lg mx-auto flex items-center gap-1 mt-2 bg-slate-100 p-1 rounded-xl overflow-x-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
+              {scope === 'shared' ? (
+                <>
+                  <button
+                    onClick={() => setOwnershipFilter('ALL')}
+                    className={`flex-1 shrink-0 py-1.5 px-2 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                      ownershipFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                    }`}
+                  >
+                    Todos ({activeScopedCoupons.length})
+                  </button>
+                  <button
+                    onClick={() => setOwnershipFilter('FOR_ME')}
+                    className={`flex-1 shrink-0 py-1.5 px-2 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                      ownershipFilter === 'FOR_ME' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
+                    }`}
+                  >
+                    Para vos ({activeScopedCoupons.filter((c) => c.created_by !== user.id).length})
+                  </button>
+                  <button
+                    onClick={() => setOwnershipFilter('MINE')}
+                    className={`flex-1 shrink-0 py-1.5 px-2 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                      ownershipFilter === 'MINE' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500'
+                    }`}
+                  >
+                    Tuyos ({activeScopedCoupons.filter((c) => c.created_by === user.id).length})
+                  </button>
+                </>
+              ) : (
                 <button
                   onClick={() => setOwnershipFilter('ALL')}
-                  className={`py-1 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                  className={`flex-1 shrink-0 py-1.5 px-2 text-[11px] font-bold rounded-lg transition cursor-pointer ${
                     ownershipFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
                   }`}
                 >
-                  Todos ({scopedCoupons.length})
+                  Disponibles ({activeScopedCoupons.length})
                 </button>
-                <button
-                  onClick={() => setOwnershipFilter('FOR_ME')}
-                  className={`py-1 text-[11px] font-bold rounded-lg transition cursor-pointer ${
-                    ownershipFilter === 'FOR_ME' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  Para vos ({scopedCoupons.filter((c) => c.created_by !== user.id).length})
-                </button>
-                <button
-                  onClick={() => setOwnershipFilter('MINE')}
-                  className={`py-1 text-[11px] font-bold rounded-lg transition cursor-pointer ${
-                    ownershipFilter === 'MINE' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  Tuyos ({scopedCoupons.filter((c) => c.created_by === user.id).length})
-                </button>
-              </div>
-            )}
+              )}
 
-            <div className="max-w-lg mx-auto flex items-center gap-2 mt-2 overflow-x-auto pb-1">
+              <button
+                onClick={() => setOwnershipFilter('HISTORY')}
+                className={`flex-1 shrink-0 inline-flex items-center justify-center gap-1 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                  ownershipFilter === 'HISTORY'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <History className="w-3 h-3" />
+                <span>Historial ({historyScopedCoupons.length})</span>
+              </button>
+            </div>
+
+            <div className="max-w-lg mx-auto flex items-center gap-2 mt-2 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
               <button
                 onClick={() => setSelectedFolderId('ALL')}
                 className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
@@ -1359,7 +1385,7 @@ export default function CuponeraApp() {
               </button>
             </div>
 
-            <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 overflow-x-auto pb-1">
+            <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
               <button
                 onClick={() => setCategoryFilter('ALL')}
                 className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
@@ -1391,7 +1417,11 @@ export default function CuponeraApp() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar cupón por título, detalle o nota..."
+                placeholder={
+                  isHistoryView
+                    ? 'Buscar en el historial por título, detalle o nota...'
+                    : 'Buscar cupón por título o detalle...'
+                }
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-8 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-rose-300"
               />
               {searchQuery && (
@@ -1403,27 +1433,6 @@ export default function CuponeraApp() {
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
-            </div>
-
-            <div className="max-w-lg mx-auto grid grid-cols-2 gap-2 mt-2 bg-slate-100 p-1 rounded-xl">
-              <button
-                onClick={() => setTab('active')}
-                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  tab === 'active' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-                }`}
-              >
-                <Ticket className="w-3.5 h-3.5" /> Disponibles (
-                {categoryAndSearchFiltered.filter((c) => c.status === 'active').length})
-              </button>
-              <button
-                onClick={() => setTab('redeemed')}
-                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  tab === 'redeemed' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-                }`}
-              >
-                <History className="w-3.5 h-3.5" /> Canjeados (
-                {categoryAndSearchFiltered.filter((c) => c.status === 'redeemed').length})
-              </button>
             </div>
           </>
         )}
@@ -1675,160 +1684,135 @@ export default function CuponeraApp() {
               </form>
             </div>
           </div>
+        ) : isHistoryView ? (
+          /* VISTA DE HISTORIAL (SE MUESTRA AL APRETAR "HISTORIAL" AL LADO DE "TUYOS") */
+          <div className="space-y-3">
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div>
+                  <h2 className="text-xs font-extrabold text-slate-900">
+                    Historial ({visibleCoupons.length})
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Cupones canjeados en {scope === 'shared' ? activeCouple?.name : 'tu perfil'}
+                  </p>
+                </div>
+              </div>
+
+              {visibleCoupons.length > 0 && (
+                <button
+                  type="button"
+                  disabled={clearingHistory}
+                  onClick={handleClearHistory}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {clearingHistory ? 'Borrando...' : 'Borrar historial'}
+                </button>
+              )}
+            </div>
+
+            {visibleCoupons.length === 0 ? (
+              <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-1.5">
+                <p className="text-sm font-bold text-slate-700">No hay cupones en el historial.</p>
+                <p className="text-xs text-slate-500">
+                  Cuando canjees un cupón va a aparecer acá con su fecha, hora y nota.
+                </p>
+              </div>
+            ) : (
+              visibleCoupons.map((coupon) => {
+                const folderObj = folders.find((f) => f.id === coupon.folder_id);
+                const redeemerProfile = allRelatedProfiles.find((m) => m.id === coupon.redeemed_by);
+                const redeemerStyle = getAvatarStyle(redeemerProfile?.avatar_color);
+                const catMeta = getCategoryMeta(coupon.category);
+                const dateStr = formatDateLabel(coupon.redeemed_at);
+                const timeStr = formatTimeOnly(coupon.redeemed_at);
+                const redeemerName =
+                  coupon.redeemed_by === user.id
+                    ? 'Vos'
+                    : redeemerProfile?.display_name || redeemerProfile?.email || 'Integrante';
+
+                return (
+                  <div
+                    key={coupon.id}
+                    className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-extrabold text-slate-900">{coupon.title}</h3>
+                        {coupon.description && (
+                          <p className="text-xs text-slate-500 mt-0.5">{coupon.description}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${catMeta.badgeClass}`}>
+                          {catMeta.label}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCoupon(coupon.id)}
+                          title="Borrar este cupón del historial"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {coupon.redemption_note && (
+                      <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 flex items-start gap-2">
+                        <MessageSquareQuote className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                        <p className="text-xs text-slate-700">&ldquo;{coupon.redemption_note}&rdquo;</p>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px] text-slate-500">
+                      <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                        <span
+                          className={`w-5 h-5 rounded-full inline-flex items-center justify-center text-[10px] ${redeemerStyle.bg}`}
+                        >
+                          {redeemerProfile?.avatar_emoji || '✅'}
+                        </span>
+                        <span>Canjeado por {redeemerName}</span>
+                      </div>
+
+                      <div className="inline-flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="w-3 h-3" /> {dateStr}
+                        </span>
+                        {timeStr && (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3" /> {timeStr}
+                          </span>
+                        )}
+                        {folderObj && (
+                          <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-bold">
+                            <Folder className="w-2.5 h-2.5" /> {folderObj.name}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
         ) : visibleCoupons.length === 0 ? (
           <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-2">
             <p className="text-sm font-bold text-slate-700">
-              {tab === 'active'
-                ? scope === 'shared'
-                  ? 'No hay cupones disponibles con estos filtros.'
-                  : 'Todavía no tenés cupones disponibles en tu perfil individual.'
-                : 'Todavía no hay cupones canjeados en esta vista.'}
+              {scope === 'shared'
+                ? 'No hay cupones disponibles con estos filtros.'
+                : 'Todavía no tenés cupones disponibles en tu perfil individual.'}
             </p>
             <p className="text-xs text-slate-500">
-              {tab === 'redeemed'
-                ? 'Cuando canjees un cupón vas a ver acá la bitácora ordenada por día, hora y nota.'
-                : scope === 'shared'
+              {scope === 'shared'
                 ? 'Probá cambiar los filtros o tocá "Regalar" para mandar un cupón al espacio.'
                 : 'Creá un cupón personal y cuando quieras pasalo al espacio compartido con un toque.'}
             </p>
           </div>
-        ) : tab === 'redeemed' ? (
-          /* BITÁCORA VISUAL DE HISTORIAL DE CANJEADOS */
-          <div className="space-y-4">
-            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                  <CheckCircle2 className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-xs font-extrabold text-slate-900">
-                    Bitácora de canjes ({visibleCoupons.length})
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {scope === 'shared'
-                      ? `${redeemedByMeCount} canjeados por vos · ${redeemedByOthersCount} por otros`
-                      : 'Historial de tus cupones personales usados'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {redeemedGroups.map((group) => (
-              <div key={group.dateLabel} className="space-y-2.5">
-                <div className="flex items-center gap-2 px-1">
-                  <Calendar className="w-3.5 h-3.5 text-rose-600" />
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
-                    {group.dateLabel}
-                  </span>
-                  <div className="h-px flex-1 bg-slate-200" />
-                </div>
-
-                <div className="relative pl-4 border-l-2 border-rose-200 space-y-3 ml-1.5">
-                  {group.items.map((coupon) => {
-                    const folderObj = folders.find((f) => f.id === coupon.folder_id);
-                    const isCreatedByMe = coupon.created_by === user.id;
-                    const creatorProfile = allRelatedProfiles.find((m) => m.id === coupon.created_by);
-                    const redeemerProfile = allRelatedProfiles.find((m) => m.id === coupon.redeemed_by);
-                    const redeemerStyle = getAvatarStyle(redeemerProfile?.avatar_color);
-                    const catMeta = getCategoryMeta(coupon.category);
-                    const timeStr = formatTimeOnly(coupon.redeemed_at);
-
-                    const redeemerName =
-                      coupon.redeemed_by === user.id
-                        ? 'Vos'
-                        : redeemerProfile?.display_name || redeemerProfile?.email || 'Integrante';
-
-                    const originText =
-                      scope === 'shared'
-                        ? isCreatedByMe
-                          ? 'Regalado por vos'
-                          : `Regalo de ${creatorProfile?.display_name || creatorProfile?.email || 'integrante'}`
-                        : 'Cupón personal';
-
-                    return (
-                      <div
-                        key={coupon.id}
-                        className="relative bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-2.5"
-                      >
-                        {/* Punto de timeline */}
-                        <span className="w-2.5 h-2.5 rounded-full bg-rose-500 ring-4 ring-slate-50 absolute -left-[22px] top-5" />
-
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`w-7 h-7 shrink-0 rounded-xl flex items-center justify-center text-xs ${redeemerStyle.bg}`}
-                            >
-                              {redeemerProfile?.avatar_emoji || '✅'}
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-xs font-extrabold text-slate-900 truncate">
-                                {redeemerName}{' '}
-                                <span className="font-medium text-slate-500">canjeó este cupón</span>
-                              </p>
-                              <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                                {timeStr && (
-                                  <span className="inline-flex items-center gap-0.5 font-semibold text-slate-600">
-                                    <Clock className="w-3 h-3" /> {timeStr} hs
-                                  </span>
-                                )}
-                                <span>· {originText}</span>
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1 shrink-0">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${catMeta.badgeClass}`}
-                            >
-                              {catMeta.label}
-                            </span>
-                            {isCreatedByMe && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteCoupon(coupon.id)}
-                                title="Eliminar del historial"
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="pt-0.5">
-                          <h3 className="text-sm font-extrabold text-slate-900">{coupon.title}</h3>
-                          {coupon.description && (
-                            <p className="text-xs text-slate-600 mt-0.5">{coupon.description}</p>
-                          )}
-                        </div>
-
-                        {coupon.redemption_note ? (
-                          <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 px-3 py-2 flex items-start gap-2">
-                            <MessageSquareQuote className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                            <p className="text-xs text-amber-950 italic">
-                              &ldquo;{coupon.redemption_note}&rdquo;
-                            </p>
-                          </div>
-                        ) : (
-                          <p className="text-[11px] text-slate-400 italic">Sin nota de canje</p>
-                        )}
-
-                        {folderObj && (
-                          <div className="pt-0.5">
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                              <Folder className="w-2.5 h-2.5" /> {folderObj.name}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
         ) : (
-          /* LISTA DE CUPONES DISPONIBLES */
           visibleCoupons.map((coupon) => {
             const folderObj = folders.find((f) => f.id === coupon.folder_id);
             const isCreatedByMe = coupon.created_by === user.id;
@@ -2002,7 +1986,7 @@ export default function CuponeraApp() {
                 <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Plantillas rápidas (1 clic)
                 </p>
-                <div className="flex gap-2 overflow-x-auto pb-2">
+                <div className="flex gap-2 overflow-x-auto pb-2 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
                   {COUPON_TEMPLATES.map((tpl) => (
                     <button
                       key={tpl.title}
