@@ -1233,12 +1233,13 @@ export default function CuponeraApp() {
 
         {!(scope === 'shared' && !activeCouple) && (
           <>
-            <div className="max-w-lg mx-auto flex items-center gap-1 mt-2 bg-slate-100 p-1 rounded-xl overflow-x-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
+            {/* FILA DE FILTROS CON AIRE LATERAL EN HISTORIAL */}
+            <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 bg-slate-100 p-1.5 rounded-xl overflow-x-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
               {scope === 'shared' ? (
                 <>
                   <button
                     onClick={() => setOwnershipFilter('ALL')}
-                    className={`flex-1 shrink-0 py-1.5 px-2 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                    className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
                       ownershipFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
                     }`}
                   >
@@ -1246,7 +1247,7 @@ export default function CuponeraApp() {
                   </button>
                   <button
                     onClick={() => setOwnershipFilter('FOR_ME')}
-                    className={`flex-1 shrink-0 py-1.5 px-2 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                    className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
                       ownershipFilter === 'FOR_ME' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
                     }`}
                   >
@@ -1254,7 +1255,7 @@ export default function CuponeraApp() {
                   </button>
                   <button
                     onClick={() => setOwnershipFilter('MINE')}
-                    className={`flex-1 shrink-0 py-1.5 px-2 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                    className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
                       ownershipFilter === 'MINE' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500'
                     }`}
                   >
@@ -1264,7 +1265,7 @@ export default function CuponeraApp() {
               ) : (
                 <button
                   onClick={() => setOwnershipFilter('ALL')}
-                  className={`flex-1 shrink-0 py-1.5 px-2 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                  className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
                     ownershipFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
                   }`}
                 >
@@ -1274,13 +1275,13 @@ export default function CuponeraApp() {
 
               <button
                 onClick={() => setOwnershipFilter('HISTORY')}
-                className={`flex-1 shrink-0 inline-flex items-center justify-center gap-1 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                className={`flex-1 shrink-0 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-[11px] font-bold rounded-lg transition cursor-pointer ${
                   ownershipFilter === 'HISTORY'
                     ? 'bg-emerald-600 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <History className="w-3 h-3" />
+                <History className="w-3 h-3 shrink-0" />
                 <span>Historial ({historyScopedCoupons.length})</span>
               </button>
             </div>
@@ -1522,7 +1523,7 @@ export default function CuponeraApp() {
         )}
 
         {scope === 'shared' && activeCouple && (
-          <div className="rounded-2xl bg-white border border-slate-200 p-3.5 space-y-2.5">
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 shadow-xs">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-bold text-slate-700">
                 Código actual ({members.length} {members.length === 1 ? 'integrante' : 'integrantes'}):
@@ -1568,12 +1569,13 @@ export default function CuponeraApp() {
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-100">
+            {/* MAYOR SEPARACIÓN ENTRE SALIR Y BORRAR CUPONERA */}
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
               <button
                 type="button"
                 disabled={managingSpace}
                 onClick={handleLeaveCouple}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
               >
                 <UserMinus className="w-3.5 h-3.5" /> Salir
               </button>
@@ -1581,7 +1583,7 @@ export default function CuponeraApp() {
                 type="button"
                 disabled={managingSpace}
                 onClick={handleDeleteCouple}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Borrar cuponera
               </button>
@@ -1821,12 +1823,13 @@ export default function CuponeraApp() {
           })
         )}
 
+        {/* TARJETAS INFERIORES MÁS COMPACTAS Y SUTILES */}
         {scope === 'shared' && activeCouple && (
-          <div className="pt-2 space-y-3">
-            <div className="bg-white border border-slate-200 rounded-3xl p-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-rose-600">
-                <Sparkles className="w-4 h-4" />
-                <h2 className="text-sm font-extrabold text-slate-900">
+          <div className="pt-1 space-y-2.5">
+            <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-3.5 space-y-2">
+              <div className="flex items-center gap-1.5 text-rose-600">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <h2 className="text-xs font-extrabold text-slate-800">
                   Crear otro espacio (sin perder {activeCouple.name})
                 </h2>
               </div>
@@ -1836,7 +1839,7 @@ export default function CuponeraApp() {
                   value={coupleNameInput}
                   onChange={(e) => setCoupleNameInput(e.target.value)}
                   placeholder="Nombre del nuevo espacio"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900"
                 />
                 <button
                   type="submit"
@@ -1848,10 +1851,10 @@ export default function CuponeraApp() {
               </form>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-3xl p-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-slate-800">
-                <Link2 className="w-4 h-4" />
-                <h2 className="text-sm font-extrabold text-slate-900">
+            <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-3.5 space-y-2">
+              <div className="flex items-center gap-1.5 text-slate-700">
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
+                <h2 className="text-xs font-extrabold text-slate-800">
                   Unirme a otro código (manteniendo los actuales)
                 </h2>
               </div>
@@ -1862,12 +1865,12 @@ export default function CuponeraApp() {
                   value={inviteCodeInput}
                   onChange={(e) => setInviteCodeInput(e.target.value)}
                   placeholder="AMOR-XXXXX"
-                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono uppercase text-slate-900"
+                  className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-mono uppercase text-slate-900"
                 />
                 <button
                   type="submit"
                   disabled={linkingCouple}
-                  className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3.5 py-2 rounded-xl text-xs transition cursor-pointer"
+                  className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3.5 py-1.5 rounded-xl text-xs transition cursor-pointer"
                 >
                   Unirme
                 </button>
