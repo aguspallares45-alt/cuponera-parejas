@@ -16,6 +16,8 @@ import {
   Copy,
   Check,
   Link2,
+  UserMinus,
+  Trash2,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
@@ -74,7 +76,7 @@ export default function CuponeraApp() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [partnerProfile, setPartnerProfile] = useState<Profile | null>(null);
+  const [members, setMembers] = useState<Profile[]>([]);
   const [couple, setCouple] = useState<Couple | null>(null);
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [coupons, setCoupons] = useState<CouponItem[]>([]);
@@ -88,6 +90,7 @@ export default function CuponeraApp() {
   const [coupleNameInput, setCoupleNameInput] = useState('Nuestra Cuponera');
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [linkingCouple, setLinkingCouple] = useState(false);
+  const [managingSpace, setManagingSpace] = useState(false);
 
   const [showFolderModal, setShowFolderModal] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -109,30 +112,17 @@ export default function CuponeraApp() {
     setProfile(prof);
 
     if (prof.couple_id) {
-      const [
-        { data: coupleData, error: coupleError },
-        { data: members, error: membersError },
-      ] = await Promise.all([
+      const [{ data: coupleData }, { data: memberRows }] = await Promise.all([
         supabase.from('couples').select('*').eq('id', prof.couple_id).maybeSingle(),
         supabase.from('profiles').select('*').eq('couple_id', prof.couple_id),
       ]);
 
-      console.log('DEBUG COUPLE:', {
-        coupleId: prof.couple_id,
-        coupleData,
-        coupleError,
-        members,
-        membersError,
-      });
-
-      if (coupleData) setCouple(coupleData);
-      const other = (members || []).find((m) => m.id !== currentUser.id) || null;
-      setPartnerProfile(other);
+      setCouple((coupleData as Couple) || null);
+      setMembers((memberRows as Profile[]) || []);
       setScope('shared');
-    
     } else {
       setCouple(null);
-      setPartnerProfile(null);
+      setMembers([]);
       setScope('personal');
     }
 
@@ -166,7 +156,7 @@ export default function CuponeraApp() {
       } else {
         setProfile(null);
         setCouple(null);
-        setPartnerProfile(null);
+        setMembers([]);
         setFolders([]);
         setCoupons([]);
       }
@@ -198,6 +188,9 @@ export default function CuponeraApp() {
       supabase.removeChannel(channel);
     };
   }, [profile?.couple_id, user, loadUserData]);
+
+  const otherMembers = members.filter((m) => m.id !== user?.id);
+  const firstOtherMember = otherMembers[0] || null;
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -246,7 +239,7 @@ export default function CuponeraApp() {
     });
 
     if (error || !createdCouple) {
-      setToast('No se pudo crear el espacio de pareja.');
+      setToast('No se pudo crear el espacio compartido.');
       setLinkingCouple(false);
       return;
     }
@@ -254,7 +247,7 @@ export default function CuponeraApp() {
     setCouple(createdCouple);
     setScope('shared');
     await loadUserData(user);
-    setToast(`Espacio creado. Compartí el código ${code} con tu pareja.`);
+    setToast(`Espacio creado. Compartí el código ${code} para invitar integrantes.`);
     setLinkingCouple(false);
   };
 
@@ -269,7 +262,7 @@ export default function CuponeraApp() {
     });
 
     if (error || !foundCouple) {
-      setToast('No encontramos ninguna pareja con ese código.');
+      setToast('No encontramos ningún espacio con ese código.');
       setLinkingCouple(false);
       return;
     }
@@ -280,6 +273,54 @@ export default function CuponeraApp() {
     setInviteCodeInput('');
     setToast(`¡Te uniste a "${foundCouple.name}"!`);
     setLinkingCouple(false);
+  };
+
+  const handleLeaveCouple = async () => {
+    if (!user || !couple) return;
+    const confirmed = window.confirm(
+      `¿Querés salir de "${couple.name}"? Vas a volver a tu perfil personal.`
+    );
+    if (!confirmed) return;
+
+    setManagingSpace(true);
+    const { error } = await supabase.rpc('leave_couple');
+    if (error) {
+      setToast('No se pudo salir del espacio.');
+      setManagingSpace(false);
+      return;
+    }
+
+    setCouple(null);
+    setMembers([]);
+    setSelectedFolderId('ALL');
+    setScope('personal');
+    await loadUserData(user);
+    setToast('Saliste del espacio compartido.');
+    setManagingSpace(false);
+  };
+
+  const handleDeleteCouple = async () => {
+    if (!user || !couple) return;
+    const confirmed = window.confirm(
+      `¿Seguro que querés borrar "${couple.name}" y todos sus cupones compartidos para todos los integrantes?`
+    );
+    if (!confirmed) return;
+
+    setManagingSpace(true);
+    const { error } = await supabase.rpc('delete_couple');
+    if (error) {
+      setToast('No se pudo borrar la cuponera.');
+      setManagingSpace(false);
+      return;
+    }
+
+    setCouple(null);
+    setMembers([]);
+    setSelectedFolderId('ALL');
+    setScope('personal');
+    await loadUserData(user);
+    setToast('Cuponera eliminada.');
+    setManagingSpace(false);
   };
 
   const handleCopyInviteCode = async () => {
@@ -327,7 +368,7 @@ export default function CuponeraApp() {
     e.preventDefault();
     if (!user || !title.trim()) return;
     if (scope === 'shared' && !profile?.couple_id) {
-      setToast('Primero creá o unite a un espacio de pareja.');
+      setToast('Primero creá o unite a un espacio compartido.');
       return;
     }
 
@@ -337,7 +378,7 @@ export default function CuponeraApp() {
       category,
       scope,
       created_by: user.id,
-      recipient_id: scope === 'shared' ? partnerProfile?.id || null : user.id,
+      recipient_id: scope === 'shared' ? firstOtherMember?.id || null : user.id,
       couple_id: scope === 'shared' ? profile?.couple_id : null,
       folder_id: couponFolderId || null,
       status: 'active',
@@ -348,7 +389,7 @@ export default function CuponeraApp() {
       setCoupons((prev) => [data as CouponItem, ...prev]);
       setToast(
         scope === 'shared'
-          ? '¡Cupón enviado al espacio compartido de la pareja!'
+          ? '¡Cupón enviado al espacio compartido!'
           : 'Cupón guardado en tu perfil individual.'
       );
     }
@@ -362,7 +403,7 @@ export default function CuponeraApp() {
 
   const handleSendPersonalToPartner = async (couponId: string) => {
     if (!profile?.couple_id) {
-      setToast('Vinculá tu pareja primero en la pestaña "Nuestra Pareja".');
+      setToast('Vinculá un espacio primero en la pestaña "Nuestra Pareja".');
       return;
     }
 
@@ -371,7 +412,7 @@ export default function CuponeraApp() {
       .update({
         scope: 'shared',
         couple_id: profile.couple_id,
-        recipient_id: partnerProfile?.id || null,
+        recipient_id: firstOtherMember?.id || null,
         folder_id: null,
       })
       .eq('id', couponId)
@@ -380,7 +421,7 @@ export default function CuponeraApp() {
 
     if (!error && data) {
       setCoupons((prev) => prev.map((c) => (c.id === couponId ? (data as CouponItem) : c)));
-      setToast('¡Cupón pasado a Nuestra Pareja!');
+      setToast('¡Cupón pasado al espacio compartido!');
     }
   };
 
@@ -513,31 +554,35 @@ export default function CuponeraApp() {
       : scopedCoupons.filter((c) => c.folder_id === selectedFolderId);
   const visibleCoupons = folderFilteredCoupons.filter((c) => c.status === tab);
 
+  const memberNames = otherMembers
+    .map((m) => m.display_name || m.email || 'Integrante')
+    .join(', ');
+
   return (
     <main className="min-h-screen bg-slate-50 pb-24">
       <header className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-3">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 shrink-0 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
               <Heart className="w-4 h-4 fill-rose-600" />
             </div>
-            <div>
-              <h1 className="text-sm font-extrabold text-slate-900 leading-tight">
+            <div className="min-w-0">
+              <h1 className="text-sm font-extrabold text-slate-900 leading-tight truncate">
                 {scope === 'shared'
                   ? couple?.name || 'Nuestra Pareja'
                   : `Perfil de ${profile?.display_name || user?.user_metadata?.display_name || user?.email?.split('@')[0] || ''}`}
               </h1>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-500 truncate">
                 {scope === 'shared'
-                  ? partnerProfile
-                    ? `Conectado con ${partnerProfile.display_name || partnerProfile.email}`
-                    : 'Esperando que tu pareja se una con el código'
+                  ? otherMembers.length > 0
+                    ? `Conectado con ${memberNames} (${members.length})`
+                    : 'Esperando que se sumen integrantes con el código'
                   : 'Tus cupones personales y borradores'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {!(scope === 'shared' && !couple) && (
               <button
                 onClick={() => {
@@ -670,28 +715,49 @@ export default function CuponeraApp() {
           </div>
         )}
 
-        {scope === 'shared' && couple && !partnerProfile && (
-          <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-2">
-            <p className="text-xs font-bold text-amber-900">
-              Compartí este código con tu pareja para vincular sus cuentas:
-            </p>
-            <div className="flex items-center justify-between bg-white border border-amber-300 rounded-xl px-3.5 py-2">
-              <span className="font-mono text-base font-extrabold tracking-widest text-slate-900">
-                {couple.invite_code}
-              </span>
+        {scope === 'shared' && couple && (
+          <div className="rounded-2xl bg-white border border-slate-200 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-700">
+                Código de invitación ({members.length} {members.length === 1 ? 'integrante' : 'integrantes'}):
+              </p>
+              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1">
+                <span className="font-mono text-xs font-extrabold tracking-wider text-slate-900">
+                  {couple.invite_code}
+                </span>
+                <button
+                  onClick={handleCopyInviteCode}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                >
+                  {copiedCode ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-600" /> Copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" /> Copiar
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-100">
               <button
-                onClick={handleCopyInviteCode}
-                className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+                type="button"
+                disabled={managingSpace}
+                onClick={handleLeaveCouple}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
               >
-                {copiedCode ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600" /> Copiado
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" /> Copiar código
-                  </>
-                )}
+                <UserMinus className="w-3.5 h-3.5" /> Salir
+              </button>
+              <button
+                type="button"
+                disabled={managingSpace}
+                onClick={handleDeleteCouple}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Borrar cuponera
               </button>
             </div>
           </div>
@@ -702,17 +768,17 @@ export default function CuponeraApp() {
             <div className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
               <div className="flex items-center gap-2 text-rose-600">
                 <Heart className="w-5 h-5 fill-rose-600" />
-                <h2 className="text-base font-extrabold text-slate-900">Crear espacio de pareja</h2>
+                <h2 className="text-base font-extrabold text-slate-900">Crear espacio compartido</h2>
               </div>
               <p className="text-xs text-slate-500">
-                Armá el espacio compartido y te damos un código para que tu pareja se conecte desde su cuenta.
+                Armá el espacio y compartí el código para que se sumen tu pareja o más integrantes.
               </p>
               <form onSubmit={handleCreateCouple} className="space-y-2.5">
                 <input
                   type="text"
                   value={coupleNameInput}
                   onChange={(e) => setCoupleNameInput(e.target.value)}
-                  placeholder="Nombre de la cuponera (ej: Agus y ...)"
+                  placeholder="Nombre de la cuponera (ej: Nuestra Cuponera)"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 />
                 <button
@@ -720,7 +786,7 @@ export default function CuponeraApp() {
                   disabled={linkingCouple}
                   className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
                 >
-                  Generar código de pareja
+                  Generar código de invitación
                 </button>
               </form>
             </div>
@@ -731,7 +797,7 @@ export default function CuponeraApp() {
                 <h2 className="text-base font-extrabold text-slate-900">Ya tengo un código</h2>
               </div>
               <p className="text-xs text-slate-500">
-                Si tu pareja ya creó el espacio, pegá acá el código que te pasó.
+                Si ya crearon el espacio, pegá acá el código para sumarte.
               </p>
               <form onSubmit={handleJoinCouple} className="flex gap-2">
                 <input
@@ -757,26 +823,27 @@ export default function CuponeraApp() {
             <p className="text-sm font-bold text-slate-700">
               {tab === 'active'
                 ? scope === 'shared'
-                  ? 'Todavía no hay cupones en el espacio de pareja.'
+                  ? 'Todavía no hay cupones en el espacio compartido.'
                   : 'Todavía no tenés cupones en tu perfil individual.'
                 : 'Todavía no hay cupones canjeados acá.'}
             </p>
             <p className="text-xs text-slate-500">
               {scope === 'shared'
-                ? 'Tocá "Regalar" para mandarle un cupón directo a tu pareja.'
-                : 'Creá un cupón personal y cuando quieras pasalo a tu pareja con un toque.'}
+                ? 'Tocá "Regalar" para mandar un cupón al espacio compartido.'
+                : 'Creá un cupón personal y cuando quieras pasalo al espacio compartido con un toque.'}
             </p>
           </div>
         ) : (
           visibleCoupons.map((coupon) => {
             const folderObj = folders.find((f) => f.id === coupon.folder_id);
             const isCreatedByMe = coupon.created_by === user.id;
+            const creatorProfile = members.find((m) => m.id === coupon.created_by);
             const canRedeem = scope === 'personal' ? true : !isCreatedByMe;
             const authorLabel =
               scope === 'shared'
                 ? isCreatedByMe
                   ? 'Regalado por vos'
-                  : `De ${partnerProfile?.display_name || 'tu pareja'}`
+                  : `De ${creatorProfile?.display_name || creatorProfile?.email || 'un integrante'}`
                 : undefined;
 
             return (
@@ -809,7 +876,7 @@ export default function CuponeraApp() {
           <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-extrabold text-slate-900">
-                Nueva carpeta ({scope === 'shared' ? 'Pareja' : 'Personal'})
+                Nueva carpeta ({scope === 'shared' ? 'Compartida' : 'Personal'})
               </h2>
               <button
                 onClick={() => setShowFolderModal(false)}
@@ -844,7 +911,7 @@ export default function CuponeraApp() {
           <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-extrabold text-slate-900">
-                {scope === 'shared' ? 'Regalar Cupón a mi Pareja' : 'Nuevo Cupón Personal'}
+                {scope === 'shared' ? 'Regalar Cupón Compartido' : 'Nuevo Cupón Personal'}
               </h2>
               <button
                 onClick={() => setShowCreate(false)}
@@ -935,7 +1002,7 @@ export default function CuponeraApp() {
                 type="submit"
                 className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-xl transition cursor-pointer"
               >
-                {scope === 'shared' ? 'Enviar cupón a mi pareja' : 'Guardar en Mi Perfil'}
+                {scope === 'shared' ? 'Enviar cupón al espacio' : 'Guardar en Mi Perfil'}
               </button>
             </form>
           </div>
