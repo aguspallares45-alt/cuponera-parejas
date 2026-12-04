@@ -1,7 +1,16 @@
 'use client';
 
 import { useState } from 'react';
-import { CheckCircle2, Sparkles, Clock, Share2, Folder, Trash2, Send } from 'lucide-react';
+import {
+  CheckCircle2,
+  Sparkles,
+  Clock,
+  Share2,
+  Folder,
+  Trash2,
+  Send,
+  Pencil,
+} from 'lucide-react';
 import { Category } from '@/lib/templates';
 
 interface CouponProps {
@@ -12,9 +21,12 @@ interface CouponProps {
   folder?: string;
   status: 'active' | 'redeemed';
   canRedeem: boolean;
+  isMine?: boolean;
+  ownershipBadge?: string;
   authorLabel?: string;
   redeemedAt?: string;
   onRedeem?: (id: string) => Promise<void>;
+  onEdit?: (id: string) => void;
   onDelete?: (id: string) => void;
   onSendToPartner?: (id: string) => Promise<void>;
 }
@@ -35,9 +47,12 @@ export function CouponCard({
   folder,
   status,
   canRedeem,
+  isMine = false,
+  ownershipBadge,
   authorLabel,
   redeemedAt,
   onRedeem,
+  onEdit,
   onDelete,
   onSendToPartner,
 }: CouponProps) {
@@ -82,6 +97,17 @@ export function CouponCard({
           <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${style.badge}`}>
             {style.label}
           </span>
+          {ownershipBadge && (
+            <span
+              className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full border ${
+                isMine
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-rose-100 text-rose-800 border-rose-200'
+              }`}
+            >
+              {ownershipBadge}
+            </span>
+          )}
           {folder && (
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 bg-white/80 border border-slate-200 px-2 py-0.5 rounded-full">
               <Folder className="w-3 h-3 text-slate-500" /> {folder}
@@ -94,11 +120,20 @@ export function CouponCard({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {status === 'redeemed' && (
             <span className="flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md border border-emerald-300">
               <CheckCircle2 className="w-3.5 h-3.5" /> CANJEADO
             </span>
+          )}
+          {onEdit && (
+            <button
+              onClick={() => onEdit(id)}
+              title="Editar cupón"
+              className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-white/80 transition cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
           )}
           {onDelete && (
             <button
@@ -131,7 +166,7 @@ export function CouponCard({
 
         {status === 'active' && !canRedeem && (
           <span className="text-xs font-medium text-slate-500 italic text-center py-1">
-            Regalado por vos · Esperando que lo canjee tu pareja
+            Tuyo (creado por vos) · Esperando que lo canjee otro integrante
           </span>
         )}
 
@@ -142,7 +177,7 @@ export function CouponCard({
             className="w-full flex items-center justify-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold py-2 px-3 rounded-xl transition cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" />
-            {loading ? 'Enviando...' : 'Enviar a mi pareja'}
+            {loading ? 'Enviando...' : 'Enviar al espacio compartido'}
           </button>
         )}
 

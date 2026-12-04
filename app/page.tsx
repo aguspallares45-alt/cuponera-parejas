@@ -18,6 +18,8 @@ import {
   Link2,
   UserMinus,
   Trash2,
+  Pencil,
+  Search,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
@@ -55,6 +57,17 @@ interface CouponItem {
   status: 'active' | 'redeemed';
   redeemed_at: string | null;
 }
+
+type OwnershipFilter = 'ALL' | 'FOR_ME' | 'MINE';
+type CategoryFilter = 'ALL' | Category;
+
+const CATEGORY_OPTIONS: { value: Category; label: string }[] = [
+  { value: 'romance', label: 'Romance' },
+  { value: 'comida', label: 'Comida' },
+  { value: 'comodin', label: 'Comodín' },
+  { value: 'picante', label: 'Picante' },
+  { value: 'relax', label: 'Relax' },
+];
 
 function generateRandomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -97,6 +110,9 @@ export default function CuponeraApp() {
   const [coupons, setCoupons] = useState<CouponItem[]>([]);
 
   const [scope, setScope] = useState<'shared' | 'personal'>('personal');
+  const [ownershipFilter, setOwnershipFilter] = useState<OwnershipFilter>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState<string>('ALL');
   const [tab, setTab] = useState<'active' | 'redeemed'>('active');
   const [toast, setToast] = useState<string | null>(null);
@@ -108,9 +124,11 @@ export default function CuponeraApp() {
   const [managingSpace, setManagingSpace] = useState(false);
 
   const [showFolderModal, setShowFolderModal] = useState(false);
-  const [newFolderName, setNewFolderName] = useState('');
+  const [editingFolder, setEditingFolder] = useState<FolderItem | null>(null);
+  const [folderNameInput, setFolderNameInput] = useState('');
 
   const [showCreate, setShowCreate] = useState(false);
+  const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<Category>('romance');
@@ -206,6 +224,47 @@ export default function CuponeraApp() {
 
   const otherMembers = members.filter((m) => m.id !== user?.id);
   const firstOtherMember = otherMembers[0] || null;
+
+  const resetCouponForm = () => {
+    setEditingCouponId(null);
+    setTitle('');
+    setDescription('');
+    setCategory('romance');
+    setCouponFolderId('');
+    setShowCreate(false);
+  };
+
+  const openCreateModal = () => {
+    setEditingCouponId(null);
+    setTitle('');
+    setDescription('');
+    setCategory('romance');
+    setCouponFolderId(selectedFolderId !== 'ALL' ? selectedFolderId : '');
+    setShowCreate(true);
+  };
+
+  const openEditCouponModal = (couponId: string) => {
+    const target = coupons.find((c) => c.id === couponId);
+    if (!target) return;
+    setEditingCouponId(target.id);
+    setTitle(target.title);
+    setDescription(target.description);
+    setCategory(target.category);
+    setCouponFolderId(target.folder_id || '');
+    setShowCreate(true);
+  };
+
+  const openNewFolderModal = () => {
+    setEditingFolder(null);
+    setFolderNameInput('');
+    setShowFolderModal(true);
+  };
+
+  const openEditFolderModal = (folder: FolderItem) => {
+    setEditingFolder(folder);
+    setFolderNameInput(folder.name);
+    setShowFolderModal(true);
+  };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -308,6 +367,7 @@ export default function CuponeraApp() {
     setCouple(null);
     setMembers([]);
     setSelectedFolderId('ALL');
+    setOwnershipFilter('ALL');
     setScope('personal');
     await loadUserData(user);
     setToast('Saliste del espacio compartido.');
@@ -332,6 +392,7 @@ export default function CuponeraApp() {
     setCouple(null);
     setMembers([]);
     setSelectedFolderId('ALL');
+    setOwnershipFilter('ALL');
     setScope('personal');
     await loadUserData(user);
     setToast('Cuponera eliminada.');
@@ -345,24 +406,42 @@ export default function CuponeraApp() {
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  const handleCreateFolder = async (e: React.FormEvent) => {
+  const handleSaveFolder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !newFolderName.trim()) return;
+    if (!user || !folderNameInput.trim()) return;
     if (scope === 'shared' && !profile?.couple_id) return;
 
-    const payload = {
-      name: newFolderName.trim(),
-      scope,
-      owner_id: scope === 'personal' ? user.id : null,
-      couple_id: scope === 'shared' ? profile!.couple_id : null,
-    };
+    const cleanName = folderNameInput.trim();
 
-    const { data, error } = await supabase.from('folders').insert(payload).select().single();
-    if (!error && data) {
-      setFolders((prev) => [...prev, data as FolderItem]);
-      setSelectedFolderId(data.id);
+    if (editingFolder) {
+      const { data, error } = await supabase
+        .from('folders')
+        .update({ name: cleanName })
+        .eq('id', editingFolder.id)
+        .select()
+        .single();
+
+      if (!error && data) {
+        setFolders((prev) => prev.map((f) => (f.id === editingFolder.id ? (data as FolderItem) : f)));
+        setToast('Carpeta actualizada.');
+      }
+    } else {
+      const payload = {
+        name: cleanName,
+        scope,
+        owner_id: scope === 'personal' ? user.id : null,
+        couple_id: scope === 'shared' ? profile!.couple_id : null,
+      };
+
+      const { data, error } = await supabase.from('folders').insert(payload).select().single();
+      if (!error && data) {
+        setFolders((prev) => [...prev, data as FolderItem]);
+        setSelectedFolderId(data.id);
+      }
     }
-    setNewFolderName('');
+
+    setFolderNameInput('');
+    setEditingFolder(null);
     setShowFolderModal(false);
   };
 
@@ -379,11 +458,32 @@ export default function CuponeraApp() {
     setCategory(tpl.category);
   };
 
-  const handleCreateCoupon = async (e: React.FormEvent) => {
+  const handleSaveCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !title.trim()) return;
     if (scope === 'shared' && !profile?.couple_id) {
       setToast('Primero creá o unite a un espacio compartido.');
+      return;
+    }
+
+    if (editingCouponId) {
+      const { data, error } = await supabase
+        .from('coupons')
+        .update({
+          title: title.trim(),
+          description: description.trim(),
+          category,
+          folder_id: couponFolderId || null,
+        })
+        .eq('id', editingCouponId)
+        .select()
+        .single();
+
+      if (!error && data) {
+        setCoupons((prev) => prev.map((c) => (c.id === editingCouponId ? (data as CouponItem) : c)));
+        setToast('Cupón actualizado.');
+      }
+      resetCouponForm();
       return;
     }
 
@@ -409,11 +509,7 @@ export default function CuponeraApp() {
       );
     }
 
-    setTitle('');
-    setDescription('');
-    setCategory('romance');
-    setCouponFolderId('');
-    setShowCreate(false);
+    resetCouponForm();
   };
 
   const handleSendPersonalToPartner = async (couponId: string) => {
@@ -441,6 +537,7 @@ export default function CuponeraApp() {
   };
 
   const handleRedeem = async (id: string) => {
+    const target = coupons.find((c) => c.id === id);
     const nowIso = new Date().toISOString();
     const { data, error } = await supabase
       .from('coupons')
@@ -451,6 +548,10 @@ export default function CuponeraApp() {
 
     if (!error && data) {
       setCoupons((prev) => prev.map((c) => (c.id === id ? (data as CouponItem) : c)));
+      if (target) {
+        const tipoLabel = target.created_by === user?.id ? 'tu cupón' : 'un cupón que te mandaron';
+        setToast(`Canjeaste ${tipoLabel}: "${target.title}".`);
+      }
     }
   };
 
@@ -563,11 +664,31 @@ export default function CuponeraApp() {
 
   const scopedFolders = folders.filter((f) => f.scope === scope);
   const scopedCoupons = coupons.filter((c) => c.scope === scope);
+
+  const ownershipFilteredCoupons = scopedCoupons.filter((c) => {
+    if (ownershipFilter === 'MINE') return c.created_by === user.id;
+    if (ownershipFilter === 'FOR_ME') {
+      return scope === 'shared' ? c.created_by !== user.id : c.created_by === user.id;
+    }
+    return true;
+  });
+
   const folderFilteredCoupons =
     selectedFolderId === 'ALL'
-      ? scopedCoupons
-      : scopedCoupons.filter((c) => c.folder_id === selectedFolderId);
-  const visibleCoupons = folderFilteredCoupons.filter((c) => c.status === tab);
+      ? ownershipFilteredCoupons
+      : ownershipFilteredCoupons.filter((c) => c.folder_id === selectedFolderId);
+
+  const categoryAndSearchFiltered = folderFilteredCoupons.filter((c) => {
+    if (categoryFilter !== 'ALL' && c.category !== categoryFilter) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      c.title.toLowerCase().includes(q) ||
+      (c.description && c.description.toLowerCase().includes(q))
+    );
+  });
+
+  const visibleCoupons = categoryAndSearchFiltered.filter((c) => c.status === tab);
 
   const memberNames = otherMembers
     .map((m) => m.display_name || m.email || 'Integrante')
@@ -600,10 +721,7 @@ export default function CuponeraApp() {
           <div className="flex items-center gap-1.5 shrink-0">
             {!(scope === 'shared' && !couple) && (
               <button
-                onClick={() => {
-                  setCouponFolderId(selectedFolderId !== 'ALL' ? selectedFolderId : '');
-                  setShowCreate(true);
-                }}
+                onClick={openCreateModal}
                 className="flex items-center gap-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" /> {scope === 'shared' ? 'Regalar' : 'Nuevo'}
@@ -624,6 +742,7 @@ export default function CuponeraApp() {
             onClick={() => {
               setScope('shared');
               setSelectedFolderId('ALL');
+              setOwnershipFilter('ALL');
             }}
             className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
               scope === 'shared' ? 'bg-rose-600 text-white shadow-sm' : 'text-rose-900/70 hover:text-rose-900'
@@ -635,6 +754,7 @@ export default function CuponeraApp() {
             onClick={() => {
               setScope('personal');
               setSelectedFolderId('ALL');
+              setOwnershipFilter('ALL');
             }}
             className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
               scope === 'personal' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
@@ -646,7 +766,36 @@ export default function CuponeraApp() {
 
         {!(scope === 'shared' && !couple) && (
           <>
-            <div className="max-w-lg mx-auto flex items-center gap-2 mt-2.5 overflow-x-auto pb-1">
+            {scope === 'shared' && (
+              <div className="max-w-lg mx-auto grid grid-cols-3 gap-1.5 mt-2 bg-slate-100 p-1 rounded-xl">
+                <button
+                  onClick={() => setOwnershipFilter('ALL')}
+                  className={`py-1 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                    ownershipFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                  }`}
+                >
+                  Todos ({scopedCoupons.length})
+                </button>
+                <button
+                  onClick={() => setOwnershipFilter('FOR_ME')}
+                  className={`py-1 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                    ownershipFilter === 'FOR_ME' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
+                  }`}
+                >
+                  Para vos ({scopedCoupons.filter((c) => c.created_by !== user.id).length})
+                </button>
+                <button
+                  onClick={() => setOwnershipFilter('MINE')}
+                  className={`py-1 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                    ownershipFilter === 'MINE' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500'
+                  }`}
+                >
+                  Tuyos ({scopedCoupons.filter((c) => c.created_by === user.id).length})
+                </button>
+              </div>
+            )}
+
+            <div className="max-w-lg mx-auto flex items-center gap-2 mt-2 overflow-x-auto pb-1">
               <button
                 onClick={() => setSelectedFolderId('ALL')}
                 className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
@@ -655,11 +804,11 @@ export default function CuponeraApp() {
                     : 'bg-white text-slate-600 border-slate-200'
                 }`}
               >
-                Todas ({scopedCoupons.length})
+                Todas ({ownershipFilteredCoupons.length})
               </button>
 
               {scopedFolders.map((folder) => {
-                const count = scopedCoupons.filter((c) => c.folder_id === folder.id).length;
+                const count = ownershipFilteredCoupons.filter((c) => c.folder_id === folder.id).length;
                 const isSelected = selectedFolderId === folder.id;
                 return (
                   <div
@@ -672,12 +821,22 @@ export default function CuponeraApp() {
                   >
                     <button
                       onClick={() => setSelectedFolderId(folder.id)}
-                      className="inline-flex items-center gap-1 pl-3 pr-2 py-1 cursor-pointer"
+                      className="inline-flex items-center gap-1 pl-3 pr-1.5 py-1 cursor-pointer"
                     >
                       <Folder className="w-3 h-3" /> {folder.name} ({count})
                     </button>
                     <button
+                      onClick={() => openEditFolderModal(folder)}
+                      title="Renombrar carpeta"
+                      className={`p-1 cursor-pointer ${
+                        isSelected ? 'text-rose-100 hover:text-white' : 'text-slate-400 hover:text-slate-800'
+                      }`}
+                    >
+                      <Pencil className="w-2.5 h-2.5" />
+                    </button>
+                    <button
                       onClick={() => handleDeleteFolder(folder.id)}
+                      title="Eliminar carpeta"
                       className={`pr-2 pl-0.5 py-1 rounded-r-full cursor-pointer ${
                         isSelected ? 'text-rose-200 hover:text-white' : 'text-slate-400 hover:text-red-600'
                       }`}
@@ -689,11 +848,57 @@ export default function CuponeraApp() {
               })}
 
               <button
-                onClick={() => setShowFolderModal(true)}
+                onClick={openNewFolderModal}
                 className="shrink-0 inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold border border-dashed border-slate-300 text-slate-600 hover:border-rose-400 hover:text-rose-600 bg-slate-50 cursor-pointer"
               >
                 <FolderPlus className="w-3.5 h-3.5" /> Nueva carpeta
               </button>
+            </div>
+
+            <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 overflow-x-auto pb-1">
+              <button
+                onClick={() => setCategoryFilter('ALL')}
+                className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                  categoryFilter === 'ALL'
+                    ? 'bg-slate-800 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Todas las categorías
+              </button>
+              {CATEGORY_OPTIONS.map((cat) => (
+                <button
+                  key={cat.value}
+                  onClick={() => setCategoryFilter(cat.value)}
+                  className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                    categoryFilter === cat.value
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="max-w-lg mx-auto mt-2 relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar cupón por título o detalle..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-8 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-rose-300"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="text-slate-400 hover:text-slate-700 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <div className="max-w-lg mx-auto grid grid-cols-2 gap-2 mt-2 bg-slate-100 p-1 rounded-xl">
@@ -704,7 +909,7 @@ export default function CuponeraApp() {
                 }`}
               >
                 <Ticket className="w-3.5 h-3.5" /> Disponibles (
-                {folderFilteredCoupons.filter((c) => c.status === 'active').length})
+                {categoryAndSearchFiltered.filter((c) => c.status === 'active').length})
               </button>
               <button
                 onClick={() => setTab('redeemed')}
@@ -713,7 +918,7 @@ export default function CuponeraApp() {
                 }`}
               >
                 <History className="w-3.5 h-3.5" /> Canjeados (
-                {folderFilteredCoupons.filter((c) => c.status === 'redeemed').length})
+                {categoryAndSearchFiltered.filter((c) => c.status === 'redeemed').length})
               </button>
             </div>
           </>
@@ -838,13 +1043,13 @@ export default function CuponeraApp() {
             <p className="text-sm font-bold text-slate-700">
               {tab === 'active'
                 ? scope === 'shared'
-                  ? 'Todavía no hay cupones en el espacio compartido.'
-                  : 'Todavía no tenés cupones en tu perfil individual.'
+                  ? 'No hay cupones disponibles con estos filtros.'
+                  : 'Todavía no tenés cupones disponibles en tu perfil individual.'
                 : 'Todavía no hay cupones canjeados acá.'}
             </p>
             <p className="text-xs text-slate-500">
               {scope === 'shared'
-                ? 'Tocá "Regalar" para mandar un cupón al espacio compartido.'
+                ? 'Probá cambiar los filtros o tocá "Regalar" para mandar un cupón al espacio.'
                 : 'Creá un cupón personal y cuando quieras pasalo al espacio compartido con un toque.'}
             </p>
           </div>
@@ -854,10 +1059,12 @@ export default function CuponeraApp() {
             const isCreatedByMe = coupon.created_by === user.id;
             const creatorProfile = members.find((m) => m.id === coupon.created_by);
             const canRedeem = scope === 'personal' ? true : !isCreatedByMe;
+            const ownershipBadge =
+              scope === 'shared' ? (isCreatedByMe ? 'Tuyo' : 'Para vos') : 'Personal';
             const authorLabel =
               scope === 'shared'
                 ? isCreatedByMe
-                  ? 'Regalado por vos'
+                  ? 'Creado por vos'
                   : `De ${creatorProfile?.display_name || creatorProfile?.email || 'un integrante'}`
                 : undefined;
 
@@ -871,9 +1078,12 @@ export default function CuponeraApp() {
                 folder={folderObj?.name}
                 status={coupon.status}
                 canRedeem={canRedeem}
+                isMine={isCreatedByMe}
+                ownershipBadge={ownershipBadge}
                 authorLabel={authorLabel}
                 redeemedAt={coupon.redeemed_at || undefined}
                 onRedeem={handleRedeem}
+                onEdit={isCreatedByMe || scope === 'personal' ? openEditCouponModal : undefined}
                 onDelete={isCreatedByMe ? handleDeleteCoupon : undefined}
                 onSendToPartner={
                   scope === 'personal' && coupon.status === 'active' && couple
@@ -942,22 +1152,28 @@ export default function CuponeraApp() {
           <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-extrabold text-slate-900">
-                Nueva carpeta ({scope === 'shared' ? 'Compartida' : 'Personal'})
+                {editingFolder
+                  ? 'Renombrar carpeta'
+                  : `Nueva carpeta (${scope === 'shared' ? 'Compartida' : 'Personal'})`}
               </h2>
               <button
-                onClick={() => setShowFolderModal(false)}
+                onClick={() => {
+                  setShowFolderModal(false);
+                  setEditingFolder(null);
+                  setFolderNameInput('');
+                }}
                 className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreateFolder} className="space-y-3">
+            <form onSubmit={handleSaveFolder} className="space-y-3">
               <input
                 type="text"
                 required
                 autoFocus
-                value={newFolderName}
-                onChange={(e) => setNewFolderName(e.target.value)}
+                value={folderNameInput}
+                onChange={(e) => setFolderNameInput(e.target.value)}
                 placeholder="Ej: Amor, Finde, Escapada..."
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
               />
@@ -965,7 +1181,7 @@ export default function CuponeraApp() {
                 type="submit"
                 className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 rounded-xl transition cursor-pointer"
               >
-                Crear carpeta
+                {editingFolder ? 'Guardar cambios' : 'Crear carpeta'}
               </button>
             </form>
           </div>
@@ -977,35 +1193,41 @@ export default function CuponeraApp() {
           <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-extrabold text-slate-900">
-                {scope === 'shared' ? 'Regalar Cupón Compartido' : 'Nuevo Cupón Personal'}
+                {editingCouponId
+                  ? 'Editar Cupón'
+                  : scope === 'shared'
+                  ? 'Regalar Cupón Compartido'
+                  : 'Nuevo Cupón Personal'}
               </h2>
               <button
-                onClick={() => setShowCreate(false)}
+                onClick={resetCouponForm}
                 className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-1.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Plantillas rápidas (1 clic)
-              </p>
-              <div className="flex gap-2 overflow-x-auto pb-2">
-                {COUPON_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.title}
-                    type="button"
-                    onClick={() => applyTemplate(tpl)}
-                    className="shrink-0 text-left bg-slate-100 hover:bg-rose-50 border border-slate-200 hover:border-rose-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 transition cursor-pointer"
-                  >
-                    {tpl.title}
-                  </button>
-                ))}
+            {!editingCouponId && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Plantillas rápidas (1 clic)
+                </p>
+                <div className="flex gap-2 overflow-x-auto pb-2">
+                  {COUPON_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.title}
+                      type="button"
+                      onClick={() => applyTemplate(tpl)}
+                      className="shrink-0 text-left bg-slate-100 hover:bg-rose-50 border border-slate-200 hover:border-rose-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 transition cursor-pointer"
+                    >
+                      {tpl.title}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            <form onSubmit={handleCreateCoupon} className="space-y-3">
+            <form onSubmit={handleSaveCoupon} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Título del cupón</label>
                 <input
@@ -1068,7 +1290,11 @@ export default function CuponeraApp() {
                 type="submit"
                 className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-xl transition cursor-pointer"
               >
-                {scope === 'shared' ? 'Enviar cupón al espacio' : 'Guardar en Mi Perfil'}
+                {editingCouponId
+                  ? 'Guardar cambios'
+                  : scope === 'shared'
+                  ? 'Enviar cupón al espacio'
+                  : 'Guardar en Mi Perfil'}
               </button>
             </form>
           </div>
