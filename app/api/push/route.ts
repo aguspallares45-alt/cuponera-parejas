@@ -1,6 +1,21 @@
 import { NextResponse } from 'next/server';
-import webpush from 'web-push';
+import { createRequire } from 'node:module';
 import { createClient } from '@supabase/supabase-js';
+
+const require = createRequire(import.meta.url);
+const webpush = require('web-push') as {
+  setVapidDetails: (subject: string, publicKey: string, privateKey: string) => void;
+  sendNotification: (
+    subscription: {
+      endpoint: string;
+      keys: {
+        p256dh: string;
+        auth: string;
+      };
+    },
+    payload?: string
+  ) => Promise<unknown>;
+};
 
 interface PushRequestBody {
   coupleId: string;
