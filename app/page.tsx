@@ -25,6 +25,7 @@ import {
   Calendar,
   MessageSquareQuote,
   Clock,
+  Undo2,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
@@ -75,6 +76,11 @@ interface CouponItem {
   redeemed_at: string | null;
   redeemed_by?: string | null;
   redemption_note?: string | null;
+}
+
+interface UndoRedeemState {
+  couponId: string;
+  couponTitle: string;
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -191,6 +197,8 @@ export default function CuponeraApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState<string>('ALL');
   const [toast, setToast] = useState<string | null>(null);
+  const [undoRedeem, setUndoRedeem] = useState<UndoRedeemState | null>(null);
+  const [undoing, setUndoing] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [clearingHistory, setClearingHistory] = useState(false);
 
@@ -574,6 +582,7 @@ export default function CuponeraApp() {
         )
       );
       setEditingProfile(false);
+      setUndoRedeem(null);
       setToast('Perfil actualizado.');
     }
 
@@ -637,6 +646,7 @@ export default function CuponeraApp() {
       if (error) {
         setAuthError(error.message);
       } else {
+        setUndoRedeem(null);
         setToast('¡Cuenta creada! Si tenés confirmación por mail activa, revisá tu bandeja.');
       }
     } else {
@@ -668,6 +678,7 @@ export default function CuponeraApp() {
     });
 
     if (error || !createdCouple) {
+      setUndoRedeem(null);
       setToast('No se pudo crear el espacio compartido.');
       setLinkingCouple(false);
       return;
@@ -675,6 +686,7 @@ export default function CuponeraApp() {
 
     setCoupleNameInput('Nuestra Cuponera');
     await loadUserData(user, createdCouple.id);
+    setUndoRedeem(null);
     setToast(`Espacio creado. Compartí el código único ${code} para invitar integrantes.`);
     setLinkingCouple(false);
   };
@@ -690,6 +702,7 @@ export default function CuponeraApp() {
     });
 
     if (error || !foundCouple) {
+      setUndoRedeem(null);
       setToast('No encontramos ningún espacio con ese código.');
       setLinkingCouple(false);
       return;
@@ -697,6 +710,7 @@ export default function CuponeraApp() {
 
     setInviteCodeInput('');
     await loadUserData(user, foundCouple.id);
+    setUndoRedeem(null);
     setToast(`¡Te uniste a "${foundCouple.name}"!`);
     setLinkingCouple(false);
   };
@@ -711,6 +725,7 @@ export default function CuponeraApp() {
     setManagingSpace(true);
     const { error } = await supabase.rpc('leave_couple', { p_couple_id: activeCouple.id });
     if (error) {
+      setUndoRedeem(null);
       setToast('No se pudo salir del espacio.');
       setManagingSpace(false);
       return;
@@ -719,6 +734,7 @@ export default function CuponeraApp() {
     setSelectedFolderId('ALL');
     setOwnershipFilter('ALL');
     await loadUserData(user);
+    setUndoRedeem(null);
     setToast('Saliste del espacio compartido.');
     setManagingSpace(false);
   };
@@ -733,6 +749,7 @@ export default function CuponeraApp() {
     setManagingSpace(true);
     const { error } = await supabase.rpc('delete_couple', { p_couple_id: activeCouple.id });
     if (error) {
+      setUndoRedeem(null);
       setToast('No se pudo borrar la cuponera.');
       setManagingSpace(false);
       return;
@@ -741,6 +758,7 @@ export default function CuponeraApp() {
     setSelectedFolderId('ALL');
     setOwnershipFilter('ALL');
     await loadUserData(user);
+    setUndoRedeem(null);
     setToast('Cuponera eliminada.');
     setManagingSpace(false);
   };
@@ -769,6 +787,7 @@ export default function CuponeraApp() {
 
       if (!error && data) {
         setFolders((prev) => prev.map((f) => (f.id === editingFolder.id ? (data as FolderItem) : f)));
+        setUndoRedeem(null);
         setToast('Carpeta actualizada.');
       }
     } else {
@@ -811,6 +830,7 @@ export default function CuponeraApp() {
     e.preventDefault();
     if (!user || !title.trim()) return;
     if (scope === 'shared' && !activeCoupleId) {
+      setUndoRedeem(null);
       setToast('Primero creá o unite a un espacio compartido.');
       return;
     }
@@ -830,6 +850,7 @@ export default function CuponeraApp() {
 
       if (!error && data) {
         setCoupons((prev) => prev.map((c) => (c.id === editingCouponId ? (data as CouponItem) : c)));
+        setUndoRedeem(null);
         setToast('Cupón actualizado.');
       }
       resetCouponForm();
@@ -859,6 +880,7 @@ export default function CuponeraApp() {
           title.trim()
         );
       }
+      setUndoRedeem(null);
       setToast(
         scope === 'shared'
           ? `¡Cupón enviado a "${activeCouple?.name || 'el espacio'}"!`
@@ -871,6 +893,7 @@ export default function CuponeraApp() {
 
   const handleSendPersonalToPartner = async (couponId: string) => {
     if (!activeCoupleId) {
+      setUndoRedeem(null);
       setToast('Vinculá un espacio primero en la pestaña "Nuestra Pareja".');
       return;
     }
@@ -897,6 +920,7 @@ export default function CuponeraApp() {
           target.title
         );
       }
+      setUndoRedeem(null);
       setToast(`¡Cupón pasado a "${activeCouple?.name || 'el espacio compartido'}"!`);
     }
   };
@@ -919,47 +943,90 @@ export default function CuponeraApp() {
       .select()
       .single();
 
-    if (!error && data) {
+    if (!error && data && target) {
       setCoupons((prev) => prev.map((c) => (c.id === id ? (data as CouponItem) : c)));
+      setUndoRedeem({ couponId: target.id, couponTitle: target.title });
 
-      if (target) {
+      if (target.couple_id) {
+        triggerCouplePush(
+          target.couple_id,
+          `🔥 ${resolvedDisplayName} canjeó un cupón`,
+          cleanNote ? `${target.title} — "${cleanNote}"` : target.title
+        );
+      }
+
+      const creatorProfile = allRelatedProfiles.find((m) => m.id === target.created_by);
+      const notifyEmail = creatorProfile?.email || user.email;
+      const baseMsg = `Canjeaste "${target.title}".`;
+
+      if (!notifyEmail) {
+        setToast(`${baseMsg} (Sin correo registrado para avisar.)`);
+        return;
+      }
+
+      setToast(`${baseMsg} Enviando aviso por correo a ${notifyEmail}...`);
+
+      try {
         const isMine = target.created_by === user.id;
         const relationshipLabel = isMine ? 'TUYO (creado por vos)' : 'RECIBIDO / PARA VOS';
-        const creatorProfile = allRelatedProfiles.find((m) => m.id === target.created_by);
-        const notifyEmail = creatorProfile?.email || user.email;
+        const res = await fetch('/api/notify-redeem', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            toEmail: notifyEmail,
+            couponTitle: target.title,
+            couponDescription: target.description,
+            redeemedByName: resolvedDisplayName,
+            redeemedAt: nowIso,
+            redemptionNote: cleanNote || undefined,
+            relationshipLabel,
+          }),
+        });
 
-        if (notifyEmail) {
-          fetch('/api/notify-redeem', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              toEmail: notifyEmail,
-              couponTitle: target.title,
-              couponDescription: target.description,
-              redeemedByName: resolvedDisplayName,
-              redeemedAt: nowIso,
-              redemptionNote: cleanNote || undefined,
-              relationshipLabel,
-            }),
-          }).catch(() => {});
+        if (res.ok) {
+          setToast(`${baseMsg} Correo enviado a ${notifyEmail}.`);
+        } else {
+          setToast(`${baseMsg} No se pudo enviar el correo a ${notifyEmail}.`);
         }
-
-        if (target.couple_id) {
-          triggerCouplePush(
-            target.couple_id,
-            `🔥 ${resolvedDisplayName} canjeó un cupón`,
-            cleanNote ? `${target.title} — "${cleanNote}"` : target.title
-          );
-        }
-
-        setToast(`Canjeaste un cupón ${isMine ? 'TUYO' : 'RECIBIDO'}: "${target.title}".`);
+      } catch {
+        setToast(`${baseMsg} Error de red al enviar el correo a ${notifyEmail}.`);
       }
     }
+  };
+
+  const handleUndoRedeem = async () => {
+    if (!undoRedeem || undoing) return;
+    setUndoing(true);
+
+    const { data, error } = await supabase
+      .from('coupons')
+      .update({
+        status: 'active',
+        redeemed_at: null,
+        redeemed_by: null,
+        redemption_note: null,
+      })
+      .eq('id', undoRedeem.couponId)
+      .select()
+      .single();
+
+    if (!error && data) {
+      setCoupons((prev) => prev.map((c) => (c.id === undoRedeem.couponId ? (data as CouponItem) : c)));
+      setToast(`Canje deshecho: "${undoRedeem.couponTitle}" volvió a disponible.`);
+      setUndoRedeem(null);
+    } else {
+      setToast('No se pudo deshacer el canje.');
+    }
+
+    setUndoing(false);
   };
 
   const handleDeleteCoupon = async (id: string) => {
     await supabase.from('coupons').delete().eq('id', id);
     setCoupons((prev) => prev.filter((c) => c.id !== id));
+    if (undoRedeem?.couponId === id) {
+      setUndoRedeem(null);
+    }
   };
 
   const handleClearHistory = async () => {
@@ -977,9 +1044,13 @@ export default function CuponeraApp() {
     const { error } = await supabase.from('coupons').delete().in('id', idsToDelete);
 
     if (error) {
+      setUndoRedeem(null);
       setToast('No se pudo borrar el historial.');
     } else {
       setCoupons((prev) => prev.filter((c) => !idsToDelete.includes(c.id)));
+      if (undoRedeem && idsToDelete.includes(undoRedeem.couponId)) {
+        setUndoRedeem(null);
+      }
       setToast('Historial borrado.');
     }
     setClearingHistory(false);
@@ -1233,7 +1304,6 @@ export default function CuponeraApp() {
 
         {!(scope === 'shared' && !activeCouple) && (
           <>
-            {/* FILA DE FILTROS CON AIRE LATERAL EN HISTORIAL */}
             <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 bg-slate-100 p-1.5 rounded-xl overflow-x-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
               {scope === 'shared' ? (
                 <>
@@ -1401,11 +1471,31 @@ export default function CuponeraApp() {
 
       <section className="max-w-lg mx-auto p-4 space-y-4">
         {toast && (
-          <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs font-semibold text-emerald-800 flex items-center justify-between">
-            <span>{toast}</span>
-            <button onClick={() => setToast(null)} className="text-emerald-700 underline ml-2 cursor-pointer">
-              Cerrar
-            </button>
+          <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs font-semibold text-emerald-800 flex items-center justify-between gap-2">
+            <span className="min-w-0">{toast}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {undoRedeem && (
+                <button
+                  type="button"
+                  disabled={undoing}
+                  onClick={handleUndoRedeem}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold transition cursor-pointer"
+                >
+                  <Undo2 className="w-3 h-3" />
+                  {undoing ? 'Deshaciendo...' : 'Deshacer'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setToast(null);
+                  setUndoRedeem(null);
+                }}
+                className="text-emerald-700 underline cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         )}
 
@@ -1569,7 +1659,6 @@ export default function CuponeraApp() {
               </div>
             )}
 
-            {/* MAYOR SEPARACIÓN ENTRE SALIR Y BORRAR CUPONERA */}
             <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
               <button
                 type="button"
@@ -1823,7 +1912,6 @@ export default function CuponeraApp() {
           })
         )}
 
-        {/* TARJETAS INFERIORES MÁS COMPACTAS Y SUTILES */}
         {scope === 'shared' && activeCouple && (
           <div className="pt-1 space-y-2.5">
             <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-3.5 space-y-2">
