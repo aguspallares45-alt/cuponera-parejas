@@ -1770,11 +1770,16 @@ export default function CuponeraApp() {
             ) : (
               visibleCoupons.map((coupon) => {
                 const folderObj = folders.find((f) => f.id === coupon.folder_id);
+                const creatorProfile = allRelatedProfiles.find((m) => m.id === coupon.created_by);
                 const redeemerProfile = allRelatedProfiles.find((m) => m.id === coupon.redeemed_by);
                 const redeemerStyle = getAvatarStyle(redeemerProfile?.avatar_color);
                 const catMeta = getCategoryMeta(coupon.category);
                 const dateStr = formatDateLabel(coupon.redeemed_at);
                 const timeStr = formatTimeOnly(coupon.redeemed_at);
+                const creatorName =
+                  coupon.created_by === user.id
+                    ? 'vos'
+                    : creatorProfile?.display_name || creatorProfile?.email || 'un integrante';
                 const redeemerName =
                   coupon.redeemed_by === user.id
                     ? 'Vos'
@@ -1822,7 +1827,10 @@ export default function CuponeraApp() {
                         >
                           {redeemerProfile?.avatar_emoji || '✅'}
                         </span>
-                        <span>Canjeado por {redeemerName}</span>
+                        <span>
+                          Canjeado por {redeemerName}
+                          {scope === 'shared' ? ` · De ${creatorName}` : ''}
+                        </span>
                       </div>
 
                       <div className="inline-flex items-center gap-2">
