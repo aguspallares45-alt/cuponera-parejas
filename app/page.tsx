@@ -56,13 +56,28 @@ interface CouponItem {
   redeemed_at: string | null;
 }
 
-function generateInviteCode() {
+function generateRandomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = 'AMOR-';
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     code += chars[Math.floor(Math.random() * chars.length)];
   }
   return code;
+}
+
+async function generateUniqueInviteCode(): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = generateRandomCode();
+    const { data } = await supabase
+      .from('couples')
+      .select('id')
+      .eq('invite_code', candidate)
+      .maybeSingle();
+    if (!data) {
+      return candidate;
+    }
+  }
+  return `${generateRandomCode()}-${Date.now().toString().slice(-2)}`;
 }
 
 export default function CuponeraApp() {
@@ -232,7 +247,7 @@ export default function CuponeraApp() {
     if (!user) return;
     setLinkingCouple(true);
 
-    const code = generateInviteCode();
+    const code = await generateUniqueInviteCode();
     const { data: createdCouple, error } = await supabase.rpc('create_couple_and_link', {
       p_name: coupleNameInput.trim() || 'Nuestra Cuponera',
       p_code: code,
@@ -247,7 +262,7 @@ export default function CuponeraApp() {
     setCouple(createdCouple);
     setScope('shared');
     await loadUserData(user);
-    setToast(`Espacio creado. Compartí el código ${code} para invitar integrantes.`);
+    setToast(`Espacio creado. Compartí el código único ${code} para invitar integrantes.`);
     setLinkingCouple(false);
   };
 
@@ -719,7 +734,7 @@ export default function CuponeraApp() {
           <div className="rounded-2xl bg-white border border-slate-200 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-bold text-slate-700">
-                Código de invitación ({members.length} {members.length === 1 ? 'integrante' : 'integrantes'}):
+                Código actual ({members.length} {members.length === 1 ? 'integrante' : 'integrantes'}):
               </p>
               <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1">
                 <span className="font-mono text-xs font-extrabold tracking-wider text-slate-900">
@@ -771,7 +786,7 @@ export default function CuponeraApp() {
                 <h2 className="text-base font-extrabold text-slate-900">Crear espacio compartido</h2>
               </div>
               <p className="text-xs text-slate-500">
-                Armá el espacio y compartí el código para que se sumen tu pareja o más integrantes.
+                Generá un código único para armar una cuponera y compartilo con tu pareja o integrantes.
               </p>
               <form onSubmit={handleCreateCouple} className="space-y-2.5">
                 <input
@@ -786,7 +801,7 @@ export default function CuponeraApp() {
                   disabled={linkingCouple}
                   className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
                 >
-                  Generar código de invitación
+                  Generar código único
                 </button>
               </form>
             </div>
@@ -805,7 +820,7 @@ export default function CuponeraApp() {
                   required
                   value={inviteCodeInput}
                   onChange={(e) => setInviteCodeInput(e.target.value)}
-                  placeholder="AMOR-XXXX"
+                  placeholder="AMOR-XXXXX"
                   className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase text-slate-900"
                 />
                 <button
@@ -868,6 +883,57 @@ export default function CuponeraApp() {
               />
             );
           })
+        )}
+
+        {scope === 'shared' && couple && (
+          <div className="pt-2 space-y-3">
+            <div className="bg-white border border-slate-200 rounded-3xl p-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-rose-600">
+                <Heart className="w-4 h-4 fill-rose-600" />
+                <h2 className="text-sm font-extrabold text-slate-900">Generar código para otro espacio</h2>
+              </div>
+              <form onSubmit={handleCreateCouple} className="space-y-2">
+                <input
+                  type="text"
+                  value={coupleNameInput}
+                  onChange={(e) => setCoupleNameInput(e.target.value)}
+                  placeholder="Nombre del nuevo espacio"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                />
+                <button
+                  type="submit"
+                  disabled={linkingCouple}
+                  className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs transition cursor-pointer"
+                >
+                  Generar código único
+                </button>
+              </form>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-3xl p-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-slate-800">
+                <Link2 className="w-4 h-4" />
+                <h2 className="text-sm font-extrabold text-slate-900">Unirme a otro código</h2>
+              </div>
+              <form onSubmit={handleJoinCouple} className="flex gap-2">
+                <input
+                  type="text"
+                  required
+                  value={inviteCodeInput}
+                  onChange={(e) => setInviteCodeInput(e.target.value)}
+                  placeholder="AMOR-XXXXX"
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono uppercase text-slate-900"
+                />
+                <button
+                  type="submit"
+                  disabled={linkingCouple}
+                  className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3.5 py-2 rounded-xl text-xs transition cursor-pointer"
+                >
+                  Unirme
+                </button>
+              </form>
+            </div>
+          </div>
         )}
       </section>
 
