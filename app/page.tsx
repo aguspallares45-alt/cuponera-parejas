@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { User } from '@supabase/supabase-js';
 import {
   Plus,
-  Ticket,
   History,
   X,
   Heart,
@@ -1272,7 +1271,6 @@ export default function CuponeraApp() {
 
         {!(scope === 'shared' && !activeCouple) && (
           <>
-            {/* FILA DE FILTROS CON "HISTORIAL" AL LADO DE "TUYOS" */}
             <div className="max-w-lg mx-auto flex items-center gap-1 mt-2 bg-slate-100 p-1 rounded-xl overflow-x-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
               {scope === 'shared' ? (
                 <>
@@ -1685,19 +1683,15 @@ export default function CuponeraApp() {
             </div>
           </div>
         ) : isHistoryView ? (
-          /* VISTA DE HISTORIAL (SE MUESTRA AL APRETAR "HISTORIAL" AL LADO DE "TUYOS") */
           <div className="space-y-3">
             <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <History className="w-4 h-4 text-emerald-600 shrink-0" />
-                <div>
-                  <h2 className="text-xs font-extrabold text-slate-900">
-                    Historial ({visibleCoupons.length})
-                  </h2>
-                  <p className="text-[11px] text-slate-500">
-                    Cupones canjeados en {scope === 'shared' ? activeCouple?.name : 'tu perfil'}
-                  </p>
-                </div>
+              <div>
+                <h2 className="text-xs font-extrabold text-slate-900">
+                  Historial ({visibleCoupons.length})
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Cupones canjeados en {scope === 'shared' ? activeCouple?.name : 'tu perfil'}
+                </p>
               </div>
 
               {visibleCoupons.length > 0 && (
