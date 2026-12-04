@@ -23,6 +23,10 @@ import {
   Sparkles,
   Bell,
   Download,
+  Calendar,
+  MessageSquareQuote,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
@@ -83,12 +87,12 @@ interface BeforeInstallPromptEvent extends Event {
 type OwnershipFilter = 'ALL' | 'FOR_ME' | 'MINE';
 type CategoryFilter = 'ALL' | Category;
 
-const CATEGORY_OPTIONS: { value: Category; label: string }[] = [
-  { value: 'romance', label: 'Romance' },
-  { value: 'comida', label: 'Comida' },
-  { value: 'comodin', label: 'Comodín' },
-  { value: 'picante', label: 'Picante' },
-  { value: 'relax', label: 'Relax' },
+const CATEGORY_OPTIONS: { value: Category; label: string; badgeClass: string }[] = [
+  { value: 'romance', label: 'Romance', badgeClass: 'bg-rose-100 text-rose-700' },
+  { value: 'comida', label: 'Comida', badgeClass: 'bg-amber-100 text-amber-800' },
+  { value: 'comodin', label: 'Comodín', badgeClass: 'bg-indigo-100 text-indigo-700' },
+  { value: 'picante', label: 'Picante', badgeClass: 'bg-red-100 text-red-700' },
+  { value: 'relax', label: 'Relax', badgeClass: 'bg-emerald-100 text-emerald-700' },
 ];
 
 const AVATAR_EMOJIS = ['❤️', '🐻', '🦊', '🐱', '🐶', '✨', '🔥', '🍕', '🌙', '👑'];
@@ -103,6 +107,40 @@ const AVATAR_COLORS: { id: string; bg: string; ring: string }[] = [
 
 function getAvatarStyle(colorId?: string | null) {
   return AVATAR_COLORS.find((c) => c.id === colorId) || AVATAR_COLORS[0];
+}
+
+function getCategoryMeta(cat: Category) {
+  return CATEGORY_OPTIONS.find((c) => c.value === cat) || CATEGORY_OPTIONS[0];
+}
+
+function formatDayGroupLabel(isoString?: string | null): string {
+  if (!isoString) return 'Sin fecha registrada';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return 'Sin fecha registrada';
+
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((todayStart - targetStart) / (1000 * 60 * 60 * 24));
+
+  if (diffDays === 0) return 'Hoy';
+  if (diffDays === 1) return 'Ayer';
+
+  return date.toLocaleDateString('es-AR', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
+}
+
+function formatTimeOnly(isoString?: string | null): string {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString('es-AR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 function urlBase64ToUint8Array(base64String: string) {
@@ -310,36 +348,80 @@ export default function CuponeraApp() {
       .eq('id', currentUser.id)
       .maybeSingle();
 
-    if (!prof) return;
-    setProfile(prof);
-    setProfileNameInput(prof.display_name || currentUser.user_metadata?.display_name || '');
-    setProfileEmojiInput(prof.avatar_emoji || '❤️');
-    setProfileColorInput(prof.avatar_color || 'rose');
+    const fallbackProfile: Profile = prof || {
+      id: currentUser.id,
+      email: currentUser.email ?? null,
+      display_name: currentUser.user_metadata?.display_name || currentUser.email?.split('@')[0] || 'Usuario',
+      couple_id: null,
+      avatar_emoji: '❤️',
+      avatar_color: 'rose',
+    };
 
-    const [{ data: memberRows }, { data: coupleRows }, { data: profileRows }, { data: folderRows }, { data: couponRows }] =
-      await Promise.all([
-        supabase.from('couple_members').select('*'),
-        supabase.from('couples').select('*').order('created_at', { ascending: true }),
-        supabase.from('profiles').select('*'),
-        supabase.from('folders').select('*').order('created_at', { ascending: true }),
-        supabase.from('coupons').select('*').order('created_at', { ascending: false }),
-      ]);
+    setProfile(fallbackProfile);
+    setProfileNameInput(
+      fallbackProfile.display_name || currentUser.user_metadata?.display_name || ''
+    );
+    setProfileEmojiInput(fallbackProfile.avatar_emoji || '❤️');
+    setProfileColorInput(fallbackProfile.avatar_color || 'rose');
+
+    const [
+      { data: memberRows },
+      { data: coupleRows },
+      { data: profileRows },
+      { data: folderRows },
+      { data: couponRows },
+    ] = await Promise.all([
+      supabase.from('couple_members').select('*'),
+      supabase.from('couples').select('*').order('created_at', { ascending: true }),
+      supabase.from('profiles').select('*'),
+      supabase.from('folders').select('*').order('created_at', { ascending: true }),
+      supabase.from('coupons').select('*').order('created_at', { ascending: false }),
+    ]);
 
     const typedMembers = (memberRows as CoupleMemberRow[]) || [];
     const typedCouples = (coupleRows as Couple[]) || [];
+    const typedProfiles = (profileRows as Profile[]) || [];
 
-    setMemberships(typedMembers);
-    setCouples(typedCouples);
-    setAllRelatedProfiles((profileRows as Profile[]) || []);
-    setFolders((folderRows as FolderItem[]) || []);
-    setCoupons((couponRows as CouponItem[]) || []);
+    // Garantizar que el perfil actual siempre esté presente en la lista de perfiles relacionados
+    const mergedProfiles = typedProfiles.some((p) => p.id === currentUser.id)
+      ? typedProfiles
+      : [fallbackProfile, ...typedProfiles];
 
     const candidateId =
       preferredCoupleId !== undefined
         ? preferredCoupleId
-        : prof.couple_id && typedCouples.some((c) => c.id === prof.couple_id)
-        ? prof.couple_id
+        : fallbackProfile.couple_id && typedCouples.some((c) => c.id === fallbackProfile.couple_id)
+        ? fallbackProfile.couple_id
         : typedCouples[0]?.id || null;
+
+    // Si hay un espacio activo pero no existe fila de membresía para el usuario, la sincronizamos
+    let finalMembers = typedMembers;
+    if (
+      candidateId &&
+      !typedMembers.some((m) => m.couple_id === candidateId && m.user_id === currentUser.id)
+    ) {
+      const syntheticRow: CoupleMemberRow = {
+        couple_id: candidateId,
+        user_id: currentUser.id,
+        role: 'member',
+        joined_at: new Date().toISOString(),
+        last_seen_at: new Date().toISOString(),
+      };
+      finalMembers = [...typedMembers, syntheticRow];
+      supabase
+        .from('couple_members')
+        .upsert(
+          { couple_id: candidateId, user_id: currentUser.id },
+          { onConflict: 'couple_id,user_id' }
+        )
+        .then(() => {});
+    }
+
+    setMemberships(finalMembers);
+    setCouples(typedCouples);
+    setAllRelatedProfiles(mergedProfiles);
+    setFolders((folderRows as FolderItem[]) || []);
+    setCoupons((couponRows as CouponItem[]) || []);
 
     setActiveCoupleId(candidateId);
     if (candidateId) {
@@ -413,10 +495,40 @@ export default function CuponeraApp() {
   }, [user, scope, activeCoupleId, coupons.length, markCoupleSeen]);
 
   const activeCouple = couples.find((c) => c.id === activeCoupleId) || null;
-  const activeSpaceMemberIds = memberships
-    .filter((m) => m.couple_id === activeCoupleId)
-    .map((m) => m.user_id);
-  const members = allRelatedProfiles.filter((p) => activeSpaceMemberIds.includes(p.id));
+  const activeSpaceMemberIds = activeCoupleId
+    ? Array.from(
+        new Set([
+          ...(user ? [user.id] : []),
+          ...memberships.filter((m) => m.couple_id === activeCoupleId).map((m) => m.user_id),
+        ])
+      )
+    : [];
+
+  const members: Profile[] = activeSpaceMemberIds.map((memberId) => {
+    const found = allRelatedProfiles.find((p) => p.id === memberId);
+    if (found) return found;
+    if (user && memberId === user.id) {
+      return (
+        profile || {
+          id: user.id,
+          email: user.email ?? null,
+          display_name: user.user_metadata?.display_name || user.email?.split('@')[0] || 'Vos',
+          couple_id: activeCoupleId,
+          avatar_emoji: '❤️',
+          avatar_color: 'rose',
+        }
+      );
+    }
+    return {
+      id: memberId,
+      email: null,
+      display_name: 'Integrante',
+      couple_id: activeCoupleId,
+      avatar_emoji: '❤️',
+      avatar_color: 'rose',
+    };
+  });
+
   const otherMembers = members.filter((m) => m.id !== user?.id);
   const firstOtherMember = otherMembers[0] || null;
 
@@ -1001,11 +1113,38 @@ export default function CuponeraApp() {
     if (!q) return true;
     return (
       c.title.toLowerCase().includes(q) ||
-      (c.description && c.description.toLowerCase().includes(q))
+      (c.description && c.description.toLowerCase().includes(q)) ||
+      (c.redemption_note && c.redemption_note.toLowerCase().includes(q))
     );
   });
 
-  const visibleCoupons = categoryAndSearchFiltered.filter((c) => c.status === tab);
+  const visibleCoupons = categoryAndSearchFiltered
+    .filter((c) => c.status === tab)
+    .sort((a, b) => {
+      if (tab === 'redeemed') {
+        const timeA = a.redeemed_at ? new Date(a.redeemed_at).getTime() : 0;
+        const timeB = b.redeemed_at ? new Date(b.redeemed_at).getTime() : 0;
+        return timeB - timeA;
+      }
+      return 0;
+    });
+
+  // Agrupación por día para la bitácora de historial (tab === 'redeemed')
+  const redeemedGroups: { dateLabel: string; items: CouponItem[] }[] = [];
+  if (tab === 'redeemed') {
+    for (const item of visibleCoupons) {
+      const label = formatDayGroupLabel(item.redeemed_at);
+      const lastGroup = redeemedGroups[redeemedGroups.length - 1];
+      if (lastGroup && lastGroup.dateLabel === label) {
+        lastGroup.items.push(item);
+      } else {
+        redeemedGroups.push({ dateLabel: label, items: [item] });
+      }
+    }
+  }
+
+  const redeemedByMeCount = visibleCoupons.filter((c) => c.redeemed_by === user.id).length;
+  const redeemedByOthersCount = visibleCoupons.length - redeemedByMeCount;
 
   const memberNames = otherMembers
     .map((m) => m.display_name || m.email || 'Integrante')
@@ -1031,7 +1170,7 @@ export default function CuponeraApp() {
                 {scope === 'shared'
                   ? otherMembers.length > 0
                     ? `Conectado con ${memberNames} (${members.length})`
-                    : 'Esperando que se sumen integrantes con el código'
+                    : '1 integrante · Esperando que se sumen con el código'
                   : 'Tus cupones personales y borradores'}
               </p>
             </div>
@@ -1252,7 +1391,7 @@ export default function CuponeraApp() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar cupón por título o detalle..."
+                placeholder="Buscar cupón por título, detalle o nota..."
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-8 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-rose-300"
               />
               {searchQuery && (
@@ -1543,15 +1682,153 @@ export default function CuponeraApp() {
                 ? scope === 'shared'
                   ? 'No hay cupones disponibles con estos filtros.'
                   : 'Todavía no tenés cupones disponibles en tu perfil individual.'
-                : 'Todavía no hay cupones canjeados acá.'}
+                : 'Todavía no hay cupones canjeados en esta vista.'}
             </p>
             <p className="text-xs text-slate-500">
-              {scope === 'shared'
+              {tab === 'redeemed'
+                ? 'Cuando canjees un cupón vas a ver acá la bitácora ordenada por día, hora y nota.'
+                : scope === 'shared'
                 ? 'Probá cambiar los filtros o tocá "Regalar" para mandar un cupón al espacio.'
                 : 'Creá un cupón personal y cuando quieras pasalo al espacio compartido con un toque.'}
             </p>
           </div>
+        ) : tab === 'redeemed' ? (
+          /* BITÁCORA VISUAL DE HISTORIAL DE CANJEADOS */
+          <div className="space-y-4">
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-extrabold text-slate-900">
+                    Bitácora de canjes ({visibleCoupons.length})
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {scope === 'shared'
+                      ? `${redeemedByMeCount} canjeados por vos · ${redeemedByOthersCount} por otros`
+                      : 'Historial de tus cupones personales usados'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {redeemedGroups.map((group) => (
+              <div key={group.dateLabel} className="space-y-2.5">
+                <div className="flex items-center gap-2 px-1">
+                  <Calendar className="w-3.5 h-3.5 text-rose-600" />
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                    {group.dateLabel}
+                  </span>
+                  <div className="h-px flex-1 bg-slate-200" />
+                </div>
+
+                <div className="relative pl-4 border-l-2 border-rose-200 space-y-3 ml-1.5">
+                  {group.items.map((coupon) => {
+                    const folderObj = folders.find((f) => f.id === coupon.folder_id);
+                    const isCreatedByMe = coupon.created_by === user.id;
+                    const creatorProfile = allRelatedProfiles.find((m) => m.id === coupon.created_by);
+                    const redeemerProfile = allRelatedProfiles.find((m) => m.id === coupon.redeemed_by);
+                    const redeemerStyle = getAvatarStyle(redeemerProfile?.avatar_color);
+                    const catMeta = getCategoryMeta(coupon.category);
+                    const timeStr = formatTimeOnly(coupon.redeemed_at);
+
+                    const redeemerName =
+                      coupon.redeemed_by === user.id
+                        ? 'Vos'
+                        : redeemerProfile?.display_name || redeemerProfile?.email || 'Integrante';
+
+                    const originText =
+                      scope === 'shared'
+                        ? isCreatedByMe
+                          ? 'Regalado por vos'
+                          : `Regalo de ${creatorProfile?.display_name || creatorProfile?.email || 'integrante'}`
+                        : 'Cupón personal';
+
+                    return (
+                      <div
+                        key={coupon.id}
+                        className="relative bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-2.5"
+                      >
+                        {/* Punto de timeline */}
+                        <span className="w-2.5 h-2.5 rounded-full bg-rose-500 ring-4 ring-slate-50 absolute -left-[22px] top-5" />
+
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-7 h-7 shrink-0 rounded-xl flex items-center justify-center text-xs ${redeemerStyle.bg}`}
+                            >
+                              {redeemerProfile?.avatar_emoji || '✅'}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-extrabold text-slate-900 truncate">
+                                {redeemerName}{' '}
+                                <span className="font-medium text-slate-500">canjeó este cupón</span>
+                              </p>
+                              <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                                {timeStr && (
+                                  <span className="inline-flex items-center gap-0.5 font-semibold text-slate-600">
+                                    <Clock className="w-3 h-3" /> {timeStr} hs
+                                  </span>
+                                )}
+                                <span>· {originText}</span>
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${catMeta.badgeClass}`}
+                            >
+                              {catMeta.label}
+                            </span>
+                            {isCreatedByMe && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCoupon(coupon.id)}
+                                title="Eliminar del historial"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="pt-0.5">
+                          <h3 className="text-sm font-extrabold text-slate-900">{coupon.title}</h3>
+                          {coupon.description && (
+                            <p className="text-xs text-slate-600 mt-0.5">{coupon.description}</p>
+                          )}
+                        </div>
+
+                        {coupon.redemption_note ? (
+                          <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 px-3 py-2 flex items-start gap-2">
+                            <MessageSquareQuote className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                            <p className="text-xs text-amber-950 italic">
+                              &ldquo;{coupon.redemption_note}&rdquo;
+                            </p>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-slate-400 italic">Sin nota de canje</p>
+                        )}
+
+                        {folderObj && (
+                          <div className="pt-0.5">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                              <Folder className="w-2.5 h-2.5" /> {folderObj.name}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
+          /* LISTA DE CUPONES DISPONIBLES */
           visibleCoupons.map((coupon) => {
             const folderObj = folders.find((f) => f.id === coupon.folder_id);
             const isCreatedByMe = coupon.created_by === user.id;
