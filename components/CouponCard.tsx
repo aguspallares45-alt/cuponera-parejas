@@ -10,6 +10,8 @@ import {
   Trash2,
   Send,
   Pencil,
+  MessageSquareHeart,
+  X,
 } from 'lucide-react';
 import { Category } from '@/lib/templates';
 
@@ -25,7 +27,9 @@ interface CouponProps {
   ownershipBadge?: string;
   authorLabel?: string;
   redeemedAt?: string;
-  onRedeem?: (id: string) => Promise<void>;
+  redeemedByLabel?: string;
+  redemptionNote?: string;
+  onRedeem?: (id: string, note?: string) => Promise<void>;
   onEdit?: (id: string) => void;
   onDelete?: (id: string) => void;
   onSendToPartner?: (id: string) => Promise<void>;
@@ -51,21 +55,28 @@ export function CouponCard({
   ownershipBadge,
   authorLabel,
   redeemedAt,
+  redeemedByLabel,
+  redemptionNote,
   onRedeem,
   onEdit,
   onDelete,
   onSendToPartner,
 }: CouponProps) {
   const [loading, setLoading] = useState(false);
+  const [showNoteBox, setShowNoteBox] = useState(false);
+  const [noteInput, setNoteInput] = useState('');
   const style = CATEGORY_STYLES[category] || CATEGORY_STYLES.romance;
 
-  const handleRedeem = async () => {
+  const confirmRedeem = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!onRedeem || loading) return;
     setLoading(true);
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       navigator.vibrate([50, 30, 80]);
     }
-    await onRedeem(id);
+    await onRedeem(id, noteInput.trim() || undefined);
+    setNoteInput('');
+    setShowNoteBox(false);
     setLoading(false);
   };
 
@@ -77,16 +88,24 @@ export function CouponCard({
   };
 
   const shareWhatsApp = () => {
+    const notePart = redemptionNote ? `\n💬 *"${redemptionNote}"*\n` : '\n';
     const text = encodeURIComponent(
-      `🎟️ ¡Acabo de canjear mi cupón!\n\n*${title}*\n${description ? `"${description}"\n\n` : '\n'}¡Ya sabés qué toca! 😉`
+      `🎟️ ¡Acabo de canjear mi cupón!\n\n*${title}*${notePart}${description ? `"${description}"\n\n` : '\n'}¡Ya sabés qué toca! 😉`
     );
     window.open(`https://wa.me/?text=${text}`, '_blank');
   };
 
+  const formattedTimestamp = redeemedAt
+    ? new Date(redeemedAt).toLocaleString('es-AR', {
+        dateStyle: 'short',
+        timeStyle: 'short',
+      })
+    : 'Usado';
+
   return (
     <div
       className={`relative overflow-hidden rounded-2xl border-2 p-5 transition-all shadow-sm ${style.bg} ${
-        status === 'redeemed' ? 'opacity-75 grayscale-[0.3]' : ''
+        status === 'redeemed' ? 'opacity-80 grayscale-[0.25]' : ''
       }`}
     >
       <div className="absolute -left-3 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full bg-white border-r-2 border-inherit" />
@@ -148,20 +167,66 @@ export function CouponCard({
       </div>
 
       <h3 className="text-lg font-extrabold text-slate-900 leading-tight">{title}</h3>
-      <p className="text-sm text-slate-600 mt-1 mb-4 min-h-[2.5rem]">{description}</p>
+      <p className="text-sm text-slate-600 mt-1 mb-3 min-h-[2.25rem]">{description}</p>
+
+      {status === 'redeemed' && (redeemedByLabel || redemptionNote) && (
+        <div className="mb-3 rounded-xl bg-white/85 border border-slate-200/80 p-2.5 space-y-1">
+          {redeemedByLabel && (
+            <p className="text-[11px] font-bold text-slate-700">{redeemedByLabel}</p>
+          )}
+          {redemptionNote && (
+            <p className="text-xs italic text-slate-800 flex items-start gap-1.5">
+              <MessageSquareHeart className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+              <span>&ldquo;{redemptionNote}&rdquo;</span>
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="border-t-2 border-dashed border-slate-300/80 my-3" />
 
       <div className="flex flex-col gap-2 pt-1">
-        {status === 'active' && canRedeem && (
+        {status === 'active' && canRedeem && !showNoteBox && (
           <button
-            onClick={handleRedeem}
+            onClick={() => setShowNoteBox(true)}
             disabled={loading}
             className="w-full flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white font-semibold py-2.5 px-4 rounded-xl transition-all cursor-pointer"
           >
             <Sparkles className="w-4 h-4 text-amber-400" />
-            {loading ? 'Canjeando...' : 'Canjear Cupón Ahora'}
+            Canjear Cupón Ahora
           </button>
+        )}
+
+        {status === 'active' && canRedeem && showNoteBox && (
+          <form onSubmit={confirmRedeem} className="rounded-xl bg-white p-3 border border-slate-200 space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-800">
+                Nota o reacción al canjear (opcional)
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowNoteBox(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={noteInput}
+              onChange={(e) => setNoteInput(e.target.value)}
+              placeholder='Ej: "¡Tremenda noche!" o "¿Para hoy?"'
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900"
+            />
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2 px-3 rounded-lg transition cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {loading ? 'Canjeando...' : 'Confirmar canje'}
+            </button>
+          </form>
         )}
 
         {status === 'active' && !canRedeem && (
@@ -185,7 +250,7 @@ export function CouponCard({
           <div className="w-full flex items-center justify-between text-xs text-slate-500">
             <span className="flex items-center gap-1">
               <Clock className="w-3.5 h-3.5" />
-              {redeemedAt ? new Date(redeemedAt).toLocaleDateString('es-AR') : 'Usado'}
+              {formattedTimestamp}
             </span>
             <button
               onClick={shareWhatsApp}

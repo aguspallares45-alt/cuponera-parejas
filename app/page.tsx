@@ -56,6 +56,8 @@ interface CouponItem {
   folder_id: string | null;
   status: 'active' | 'redeemed';
   redeemed_at: string | null;
+  redeemed_by?: string | null;
+  redemption_note?: string | null;
 }
 
 type OwnershipFilter = 'ALL' | 'FOR_ME' | 'MINE';
@@ -536,21 +538,52 @@ export default function CuponeraApp() {
     }
   };
 
-  const handleRedeem = async (id: string) => {
+  const handleRedeem = async (id: string, note?: string) => {
+    if (!user) return;
     const target = coupons.find((c) => c.id === id);
     const nowIso = new Date().toISOString();
+    const cleanNote = note?.trim() || null;
+
     const { data, error } = await supabase
       .from('coupons')
-      .update({ status: 'redeemed', redeemed_at: nowIso })
+      .update({
+        status: 'redeemed',
+        redeemed_at: nowIso,
+        redeemed_by: user.id,
+        redemption_note: cleanNote,
+      })
       .eq('id', id)
       .select()
       .single();
 
     if (!error && data) {
       setCoupons((prev) => prev.map((c) => (c.id === id ? (data as CouponItem) : c)));
+
       if (target) {
-        const tipoLabel = target.created_by === user?.id ? 'tu cupón' : 'un cupón que te mandaron';
-        setToast(`Canjeaste ${tipoLabel}: "${target.title}".`);
+        const isMine = target.created_by === user.id;
+        const relationshipLabel = isMine ? 'TUYO (creado por vos)' : 'RECIBIDO / PARA VOS';
+        const redeemerName =
+          profile?.display_name || user.user_metadata?.display_name || user.email || 'Un integrante';
+        const creatorProfile = members.find((m) => m.id === target.created_by);
+        const notifyEmail = creatorProfile?.email || user.email;
+
+        if (notifyEmail) {
+          fetch('/api/notify-redeem', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              toEmail: notifyEmail,
+              couponTitle: target.title,
+              couponDescription: target.description,
+              redeemedByName: redeemerName,
+              redeemedAt: nowIso,
+              redemptionNote: cleanNote || undefined,
+              relationshipLabel,
+            }),
+          }).catch(() => {});
+        }
+
+        setToast(`Canjeaste un cupón ${isMine ? 'TUYO' : 'RECIBIDO'}: "${target.title}".`);
       }
     }
   };
@@ -1058,6 +1091,7 @@ export default function CuponeraApp() {
             const folderObj = folders.find((f) => f.id === coupon.folder_id);
             const isCreatedByMe = coupon.created_by === user.id;
             const creatorProfile = members.find((m) => m.id === coupon.created_by);
+            const redeemerProfile = members.find((m) => m.id === coupon.redeemed_by);
             const canRedeem = scope === 'personal' ? true : !isCreatedByMe;
             const ownershipBadge =
               scope === 'shared' ? (isCreatedByMe ? 'Tuyo' : 'Para vos') : 'Personal';
@@ -1067,6 +1101,14 @@ export default function CuponeraApp() {
                   ? 'Creado por vos'
                   : `De ${creatorProfile?.display_name || creatorProfile?.email || 'un integrante'}`
                 : undefined;
+
+            const redeemedByLabel = coupon.redeemed_by
+              ? `Canjeado por ${
+                  redeemerProfile?.display_name ||
+                  redeemerProfile?.email ||
+                  (coupon.redeemed_by === user.id ? 'vos' : 'un integrante')
+                }`
+              : undefined;
 
             return (
               <CouponCard
@@ -1082,6 +1124,8 @@ export default function CuponeraApp() {
                 ownershipBadge={ownershipBadge}
                 authorLabel={authorLabel}
                 redeemedAt={coupon.redeemed_at || undefined}
+                redeemedByLabel={redeemedByLabel}
+                redemptionNote={coupon.redemption_note || undefined}
                 onRedeem={handleRedeem}
                 onEdit={isCreatedByMe || scope === 'personal' ? openEditCouponModal : undefined}
                 onDelete={isCreatedByMe ? handleDeleteCoupon : undefined}
