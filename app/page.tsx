@@ -535,17 +535,6 @@ export default function CuponeraApp() {
 
   const totalUnreadShared = couples.reduce((acc, c) => acc + getUnreadCountForCouple(c.id), 0);
 
-  const handleSwitchCouple = async (nextCoupleId: string) => {
-    if (!user) return;
-    setActiveCoupleId(nextCoupleId);
-    setSelectedFolderId('ALL');
-    setOwnershipFilter('ALL');
-    setScope('shared');
-
-    await supabase.from('profiles').update({ couple_id: nextCoupleId }).eq('id', user.id);
-    setProfile((prev) => (prev ? { ...prev, couple_id: nextCoupleId } : prev));
-  };
-
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !profileNameInput.trim()) return;
@@ -1241,33 +1230,6 @@ export default function CuponeraApp() {
             <UserIcon className="w-3.5 h-3.5" /> Mi Perfil
           </button>
         </div>
-
-        {scope === 'shared' && couples.length > 1 && (
-          <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
-            {couples.map((c) => {
-              const isCurrent = c.id === activeCoupleId;
-              const unread = getUnreadCountForCouple(c.id);
-              return (
-                <button
-                  key={c.id}
-                  onClick={() => handleSwitchCouple(c.id)}
-                  className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                    isCurrent
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-rose-300'
-                  }`}
-                >
-                  <span>{c.name}</span>
-                  {unread > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">
-                      +{unread}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
 
         {!(scope === 'shared' && !activeCouple) && (
           <>
