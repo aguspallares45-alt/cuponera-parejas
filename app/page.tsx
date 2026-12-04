@@ -21,6 +21,8 @@ import {
   Pencil,
   Search,
   Sparkles,
+  Bell,
+  Download,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
@@ -73,6 +75,11 @@ interface CouponItem {
   redemption_note?: string | null;
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 type OwnershipFilter = 'ALL' | 'FOR_ME' | 'MINE';
 type CategoryFilter = 'ALL' | Category;
 
@@ -96,6 +103,17 @@ const AVATAR_COLORS: { id: string; bg: string; ring: string }[] = [
 
 function getAvatarStyle(colorId?: string | null) {
   return AVATAR_COLORS.find((c) => c.id === colorId) || AVATAR_COLORS[0];
+}
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
 }
 
 function generateRandomCode() {
@@ -160,6 +178,10 @@ export default function CuponeraApp() {
   const [profileColorInput, setProfileColorInput] = useState('rose');
   const [savingProfile, setSavingProfile] = useState(false);
 
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushLoading, setPushLoading] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
   const [showFolderModal, setShowFolderModal] = useState(false);
   const [editingFolder, setEditingFolder] = useState<FolderItem | null>(null);
   const [folderNameInput, setFolderNameInput] = useState('');
@@ -170,6 +192,101 @@ export default function CuponeraApp() {
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<Category>('romance');
   const [couponFolderId, setCouponFolderId] = useState<string>('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then(async (reg) => {
+          const existing = await reg.pushManager.getSubscription();
+          setPushEnabled(Boolean(existing));
+        })
+        .catch(() => {});
+    }
+
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (!deferredInstallPrompt) return;
+    await deferredInstallPrompt.prompt();
+    const choice = await deferredInstallPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setDeferredInstallPrompt(null);
+      setToast('¡App instalada en tu dispositivo!');
+    }
+  };
+
+  const handleEnablePush = async () => {
+    if (!user || typeof window === 'undefined') return;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      setToast('Tu navegador no soporta notificaciones Push (en iPhone instalala primero en Inicio).');
+      return;
+    }
+
+    const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+    if (!vapidPublicKey) {
+      setToast('Falta configurar NEXT_PUBLIC_VAPID_PUBLIC_KEY en las variables de entorno.');
+      return;
+    }
+
+    setPushLoading(true);
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setToast('Permiso de notificaciones denegado en el navegador.');
+        setPushLoading(false);
+        return;
+      }
+
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+      });
+
+      const subJson = subscription.toJSON();
+      if (subJson.endpoint && subJson.keys?.p256dh && subJson.keys?.auth) {
+        await supabase.from('push_subscriptions').upsert(
+          {
+            user_id: user.id,
+            endpoint: subJson.endpoint,
+            p256dh: subJson.keys.p256dh,
+            auth: subJson.keys.auth,
+          },
+          { onConflict: 'endpoint' }
+        );
+        setPushEnabled(true);
+        setToast('¡Notificaciones Push activadas en este dispositivo!');
+      }
+    } catch {
+      setToast('No se pudieron activar las notificaciones Push.');
+    }
+    setPushLoading(false);
+  };
+
+  const triggerCouplePush = (coupleId: string, pushTitle: string, pushBody: string) => {
+    if (!user) return;
+    fetch('/api/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        coupleId,
+        excludeUserId: user.id,
+        title: pushTitle,
+        body: pushBody,
+        url: '/',
+      }),
+    }).catch(() => {});
+  };
 
   const markCoupleSeen = useCallback(async (userId: string, coupleId: string) => {
     const nowIso = new Date().toISOString();
@@ -287,7 +404,6 @@ export default function CuponeraApp() {
     };
   }, [user, couples.length, activeCoupleId, loadUserData]);
 
-  // Al entrar a un espacio compartido, marcamos como vistos los cupones nuevos tras un breve instante
   useEffect(() => {
     if (!user || scope !== 'shared' || !activeCoupleId) return;
     const timer = setTimeout(() => {
@@ -599,6 +715,9 @@ export default function CuponeraApp() {
     setCategory(tpl.category);
   };
 
+  const resolvedDisplayName =
+    profile?.display_name || user?.user_metadata?.display_name || user?.email?.split('@')[0] || 'Usuario';
+
   const handleSaveCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !title.trim()) return;
@@ -643,6 +762,13 @@ export default function CuponeraApp() {
     const { data, error } = await supabase.from('coupons').insert(payload).select().single();
     if (!error && data) {
       setCoupons((prev) => [data as CouponItem, ...prev]);
+      if (scope === 'shared' && activeCoupleId) {
+        triggerCouplePush(
+          activeCoupleId,
+          `🎟️ Nuevo cupón de ${resolvedDisplayName}`,
+          title.trim()
+        );
+      }
       setToast(
         scope === 'shared'
           ? `¡Cupón enviado a "${activeCouple?.name || 'el espacio'}"!`
@@ -659,6 +785,7 @@ export default function CuponeraApp() {
       return;
     }
 
+    const target = coupons.find((c) => c.id === couponId);
     const { data, error } = await supabase
       .from('coupons')
       .update({
@@ -673,6 +800,13 @@ export default function CuponeraApp() {
 
     if (!error && data) {
       setCoupons((prev) => prev.map((c) => (c.id === couponId ? (data as CouponItem) : c)));
+      if (target) {
+        triggerCouplePush(
+          activeCoupleId,
+          `🎟️ ${resolvedDisplayName} te regaló un cupón`,
+          target.title
+        );
+      }
       setToast(`¡Cupón pasado a "${activeCouple?.name || 'el espacio compartido'}"!`);
     }
   };
@@ -701,8 +835,6 @@ export default function CuponeraApp() {
       if (target) {
         const isMine = target.created_by === user.id;
         const relationshipLabel = isMine ? 'TUYO (creado por vos)' : 'RECIBIDO / PARA VOS';
-        const redeemerName =
-          profile?.display_name || user.user_metadata?.display_name || user.email || 'Un integrante';
         const creatorProfile = allRelatedProfiles.find((m) => m.id === target.created_by);
         const notifyEmail = creatorProfile?.email || user.email;
 
@@ -714,12 +846,20 @@ export default function CuponeraApp() {
               toEmail: notifyEmail,
               couponTitle: target.title,
               couponDescription: target.description,
-              redeemedByName: redeemerName,
+              redeemedByName: resolvedDisplayName,
               redeemedAt: nowIso,
               redemptionNote: cleanNote || undefined,
               relationshipLabel,
             }),
           }).catch(() => {});
+        }
+
+        if (target.couple_id) {
+          triggerCouplePush(
+            target.couple_id,
+            `🔥 ${resolvedDisplayName} canjeó un cupón`,
+            cleanNote ? `${target.title} — "${cleanNote}"` : target.title
+          );
         }
 
         setToast(`Canjeaste un cupón ${isMine ? 'TUYO' : 'RECIBIDO'}: "${target.title}".`);
@@ -872,8 +1012,6 @@ export default function CuponeraApp() {
     .join(', ');
 
   const myAvatar = getAvatarStyle(profile?.avatar_color);
-  const resolvedDisplayName =
-    profile?.display_name || user?.user_metadata?.display_name || user?.email?.split('@')[0] || 'Usuario';
 
   return (
     <main className="min-h-screen bg-slate-50 pb-24">
@@ -900,6 +1038,15 @@ export default function CuponeraApp() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {deferredInstallPrompt && (
+              <button
+                onClick={handleInstallPwa}
+                title="Instalar App"
+                className="flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-2.5 py-2 rounded-xl transition cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> App
+              </button>
+            )}
             {!(scope === 'shared' && !activeCouple) && (
               <button
                 onClick={openCreateModal}
@@ -955,7 +1102,6 @@ export default function CuponeraApp() {
           </button>
         </div>
 
-        {/* Selector de múltiples espacios activos */}
         {scope === 'shared' && couples.length > 1 && (
           <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 overflow-x-auto pb-1">
             {couples.map((c) => {
@@ -1154,7 +1300,6 @@ export default function CuponeraApp() {
           </div>
         )}
 
-        {/* Tarjeta de edición de perfil en Mi Perfil */}
         {scope === 'personal' && (
           <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -1174,6 +1319,36 @@ export default function CuponeraApp() {
               >
                 <Pencil className="w-3 h-3" /> {editingProfile ? 'Cancelar' : 'Editar perfil'}
               </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={pushLoading}
+                onClick={handleEnablePush}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  pushEnabled
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                }`}
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {pushLoading
+                  ? 'Activando...'
+                  : pushEnabled
+                  ? 'Notificaciones Push activas'
+                  : 'Activar notificaciones Push'}
+              </button>
+
+              {deferredInstallPrompt && (
+                <button
+                  type="button"
+                  onClick={handleInstallPwa}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" /> Instalar como App
+                </button>
+              )}
             </div>
 
             {editingProfile && (
