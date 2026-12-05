@@ -173,7 +173,7 @@ async function generateUniqueInviteCode(): Promise<string> {
   return `${generateRandomCode()}-${Date.now().toString().slice(-2)}`;
 }
 
-function withTimeout<T>(promise: PromiseLike<T>, ms: number, fallback: T): Promise<T> {
+function withTimeout<T, F = T>(promise: PromiseLike<T>, ms: number, fallback: F): Promise<T | F> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(fallback), ms);
     Promise.resolve(promise)
@@ -484,7 +484,7 @@ export default function CuponeraApp() {
   useEffect(() => {
     let active = true;
 
-    withTimeout(supabase.auth.getSession(), 6000, { data: { session: null } }).then(
+    withTimeout(supabase.auth.getSession(), 6000, { data: { session: null }, error: null }).then(
       ({ data: { session } }) => {
         if (!active) return;
         const current = session?.user ?? null;
