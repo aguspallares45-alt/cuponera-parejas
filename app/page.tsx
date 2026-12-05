@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { User } from '@supabase/supabase-js';
 import {
   Plus,
@@ -173,9 +173,25 @@ async function generateUniqueInviteCode(): Promise<string> {
   return `${generateRandomCode()}-${Date.now().toString().slice(-2)}`;
 }
 
+function withTimeout<T>(promise: PromiseLike<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    Promise.resolve(promise)
+      .then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
+
 export default function CuponeraApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -228,6 +244,9 @@ export default function CuponeraApp() {
   const [category, setCategory] = useState<Category>('romance');
   const [couponFolderId, setCouponFolderId] = useState<string>('');
 
+  const loadedUserIdRef = useRef<string | null>(null);
+  const loadingInFlightRef = useRef(false);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -235,7 +254,7 @@ export default function CuponeraApp() {
       navigator.serviceWorker
         .register('/sw.js')
         .then(async (reg) => {
-          const existing = await reg.pushManager.getSubscription();
+          const existing = await withTimeout(reg.pushManager.getSubscription(), 2500, null);
           setPushEnabled(Boolean(existing));
         })
         .catch(() => {});
@@ -338,114 +357,157 @@ export default function CuponeraApp() {
     );
   }, []);
 
-  const loadUserData = useCallback(async (currentUser: User, preferredCoupleId?: string | null) => {
-    const { data: prof } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', currentUser.id)
-      .maybeSingle();
+  const loadUserData = useCallback(
+    async (
+      currentUser: User,
+      preferredCoupleId?: string | null,
+      options?: { silent?: boolean }
+    ) => {
+      if (loadingInFlightRef.current && options?.silent) return;
+      loadingInFlightRef.current = true;
+      if (!options?.silent) {
+        setDataLoading(true);
+      }
 
-    const fallbackProfile: Profile = prof || {
-      id: currentUser.id,
-      email: currentUser.email ?? null,
-      display_name:
-        currentUser.user_metadata?.display_name || currentUser.email?.split('@')[0] || 'Usuario',
-      couple_id: null,
-      avatar_emoji: '❤️',
-      avatar_color: 'rose',
-    };
-
-    setProfile(fallbackProfile);
-    setProfileNameInput(
-      fallbackProfile.display_name || currentUser.user_metadata?.display_name || ''
-    );
-    setProfileEmojiInput(fallbackProfile.avatar_emoji || '❤️');
-    setProfileColorInput(fallbackProfile.avatar_color || 'rose');
-
-    const [
-      { data: memberRows },
-      { data: coupleRows },
-      { data: profileRows },
-      { data: folderRows },
-      { data: couponRows },
-    ] = await Promise.all([
-      supabase.from('couple_members').select('*'),
-      supabase.from('couples').select('*').order('created_at', { ascending: true }),
-      supabase.from('profiles').select('*'),
-      supabase.from('folders').select('*').order('created_at', { ascending: true }),
-      supabase.from('coupons').select('*').order('created_at', { ascending: false }),
-    ]);
-
-    const typedMembers = (memberRows as CoupleMemberRow[]) || [];
-    const typedCouples = (coupleRows as Couple[]) || [];
-    const typedProfiles = (profileRows as Profile[]) || [];
-
-    const mergedProfiles = typedProfiles.some((p) => p.id === currentUser.id)
-      ? typedProfiles
-      : [fallbackProfile, ...typedProfiles];
-
-    const candidateId =
-      preferredCoupleId !== undefined
-        ? preferredCoupleId
-        : fallbackProfile.couple_id && typedCouples.some((c) => c.id === fallbackProfile.couple_id)
-        ? fallbackProfile.couple_id
-        : typedCouples[0]?.id || null;
-
-    let finalMembers = typedMembers;
-    if (
-      candidateId &&
-      !typedMembers.some((m) => m.couple_id === candidateId && m.user_id === currentUser.id)
-    ) {
-      const syntheticRow: CoupleMemberRow = {
-        couple_id: candidateId,
-        user_id: currentUser.id,
-        role: 'member',
-        joined_at: new Date().toISOString(),
-        last_seen_at: new Date().toISOString(),
+      const fallbackProfile: Profile = {
+        id: currentUser.id,
+        email: currentUser.email ?? null,
+        display_name:
+          currentUser.user_metadata?.display_name || currentUser.email?.split('@')[0] || 'Usuario',
+        couple_id: null,
+        avatar_emoji: '❤️',
+        avatar_color: 'rose',
       };
-      finalMembers = [...typedMembers, syntheticRow];
-      supabase
-        .from('couple_members')
-        .upsert(
-          { couple_id: candidateId, user_id: currentUser.id },
-          { onConflict: 'couple_id,user_id' }
-        )
-        .then(() => {});
-    }
 
-    setMemberships(finalMembers);
-    setCouples(typedCouples);
-    setAllRelatedProfiles(mergedProfiles);
-    setFolders((folderRows as FolderItem[]) || []);
-    setCoupons((couponRows as CouponItem[]) || []);
+      try {
+        const profResult = await withTimeout(
+          supabase.from('profiles').select('*').eq('id', currentUser.id).maybeSingle(),
+          7000,
+          { data: null }
+        );
 
-    setActiveCoupleId(candidateId);
-    if (candidateId) {
-      setScope('shared');
-    } else {
-      setScope('personal');
-    }
-  }, []);
+        const resolvedProfile: Profile = (profResult.data as Profile | null) || fallbackProfile;
+
+        setProfile(resolvedProfile);
+        setProfileNameInput(
+          resolvedProfile.display_name || currentUser.user_metadata?.display_name || ''
+        );
+        setProfileEmojiInput(resolvedProfile.avatar_emoji || '❤️');
+        setProfileColorInput(resolvedProfile.avatar_color || 'rose');
+
+        const [
+          memberResult,
+          coupleResult,
+          profileListResult,
+          folderResult,
+          couponResult,
+        ] = await withTimeout(
+          Promise.all([
+            supabase.from('couple_members').select('*'),
+            supabase.from('couples').select('*').order('created_at', { ascending: true }),
+            supabase.from('profiles').select('*'),
+            supabase.from('folders').select('*').order('created_at', { ascending: true }),
+            supabase.from('coupons').select('*').order('created_at', { ascending: false }),
+          ]),
+          8000,
+          [
+            { data: [] },
+            { data: [] },
+            { data: [resolvedProfile] },
+            { data: [] },
+            { data: [] },
+          ] as const
+        );
+
+        const typedMembers = (memberResult.data as CoupleMemberRow[]) || [];
+        const typedCouples = (coupleResult.data as Couple[]) || [];
+        const typedProfiles = (profileListResult.data as Profile[]) || [];
+
+        const mergedProfiles = typedProfiles.some((p) => p.id === currentUser.id)
+          ? typedProfiles
+          : [resolvedProfile, ...typedProfiles];
+
+        const candidateId =
+          preferredCoupleId !== undefined
+            ? preferredCoupleId
+            : resolvedProfile.couple_id && typedCouples.some((c) => c.id === resolvedProfile.couple_id)
+            ? resolvedProfile.couple_id
+            : typedCouples[0]?.id || null;
+
+        let finalMembers = typedMembers;
+        if (
+          candidateId &&
+          !typedMembers.some((m) => m.couple_id === candidateId && m.user_id === currentUser.id)
+        ) {
+          const syntheticRow: CoupleMemberRow = {
+            couple_id: candidateId,
+            user_id: currentUser.id,
+            role: 'member',
+            joined_at: new Date().toISOString(),
+            last_seen_at: new Date().toISOString(),
+          };
+          finalMembers = [...typedMembers, syntheticRow];
+          supabase
+            .from('couple_members')
+            .upsert(
+              { couple_id: candidateId, user_id: currentUser.id },
+              { onConflict: 'couple_id,user_id' }
+            )
+            .then(() => {});
+        }
+
+        setMemberships(finalMembers);
+        setCouples(typedCouples);
+        setAllRelatedProfiles(mergedProfiles);
+        setFolders((folderResult.data as FolderItem[]) || []);
+        setCoupons((couponResult.data as CouponItem[]) || []);
+
+        setActiveCoupleId(candidateId);
+        if (!options?.silent) {
+          if (candidateId) {
+            setScope('shared');
+          } else {
+            setScope('personal');
+          }
+        }
+        loadedUserIdRef.current = currentUser.id;
+      } catch {
+        setProfile((prev) => prev || fallbackProfile);
+      } finally {
+        loadingInFlightRef.current = false;
+        setDataLoading(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      const current = session?.user ?? null;
-      setUser(current);
-      if (current) {
-        loadUserData(current).finally(() => setAuthLoading(false));
-      } else {
+    let active = true;
+
+    withTimeout(supabase.auth.getSession(), 6000, { data: { session: null } }).then(
+      ({ data: { session } }) => {
+        if (!active) return;
+        const current = session?.user ?? null;
+        setUser(current);
         setAuthLoading(false);
+
+        if (current) {
+          loadUserData(current);
+        }
       }
-    });
+    );
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
       const current = session?.user ?? null;
       setUser(current);
-      if (current) {
-        loadUserData(current);
-      } else {
+      setAuthLoading(false);
+
+      if (!current) {
+        loadedUserIdRef.current = null;
+        setDataLoading(false);
         setProfile(null);
         setCouples([]);
         setActiveCoupleId(null);
@@ -453,10 +515,24 @@ export default function CuponeraApp() {
         setAllRelatedProfiles([]);
         setFolders([]);
         setCoupons([]);
+        return;
+      }
+
+      if (event === 'TOKEN_REFRESHED' && loadedUserIdRef.current === current.id) {
+        return;
+      }
+
+      if (loadedUserIdRef.current !== current.id) {
+        loadUserData(current);
+      } else if (event === 'SIGNED_IN') {
+        loadUserData(current, undefined, { silent: true });
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, [loadUserData]);
 
   useEffect(() => {
@@ -472,7 +548,7 @@ export default function CuponeraApp() {
           table: 'coupons',
         },
         () => {
-          loadUserData(user, activeCoupleId);
+          loadUserData(user, activeCoupleId, { silent: true });
         }
       )
       .subscribe();
@@ -663,6 +739,7 @@ export default function CuponeraApp() {
   };
 
   const handleSignOut = async () => {
+    loadedUserIdRef.current = null;
     await supabase.auth.signOut();
   };
 
@@ -1228,7 +1305,9 @@ export default function CuponeraApp() {
                   : `Perfil de ${resolvedDisplayName}`}
               </h1>
               <p className="text-[11px] text-slate-500 truncate">
-                {scope === 'shared'
+                {dataLoading && coupons.length === 0
+                  ? 'Sincronizando cupones...'
+                  : scope === 'shared'
                   ? otherMembers.length > 0
                     ? `Conectado con ${memberNames} (${members.length})`
                     : '1 integrante · Esperando que se sumen con el código'
@@ -1680,7 +1759,12 @@ export default function CuponeraApp() {
           </div>
         )}
 
-        {scope === 'shared' && !activeCouple ? (
+        {dataLoading && coupons.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-2">
+            <p className="text-sm font-bold text-slate-700">Cargando tus cupones...</p>
+            <p className="text-xs text-slate-500">Ya ingresaste; estamos trayendo tu información.</p>
+          </div>
+        ) : scope === 'shared' && !activeCouple ? (
           <div className="space-y-4">
             <div className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
               <div className="flex items-center gap-2 text-rose-600">
