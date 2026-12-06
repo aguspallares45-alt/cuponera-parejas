@@ -26,6 +26,7 @@ import {
   MessageSquareQuote,
   Clock,
   Undo2,
+  Dices,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
@@ -97,6 +98,17 @@ const CATEGORY_OPTIONS: { value: Category; label: string; badgeClass: string }[]
   { value: 'comodin', label: 'Comodín', badgeClass: 'bg-indigo-100 text-indigo-700' },
   { value: 'picante', label: 'Picante', badgeClass: 'bg-red-100 text-red-700' },
   { value: 'relax', label: 'Relax', badgeClass: 'bg-emerald-100 text-emerald-700' },
+];
+
+const ROULETTE_COLORS = [
+  '#e11d48',
+  '#f59e0b',
+  '#4f46e5',
+  '#10b981',
+  '#ec4899',
+  '#0284c7',
+  '#8b5cf6',
+  '#ea580c',
 ];
 
 const AVATAR_EMOJIS = ['❤️', '🐻', '🦊', '🐱', '🐶', '✨', '🔥', '🍕', '🌙', '👑'];
@@ -188,6 +200,23 @@ function withTimeout<T, F = T>(promise: PromiseLike<T>, ms: number, fallback: F)
   });
 }
 
+function polarToCartesian(cx: number, cy: number, r: number, angleInDegrees: number) {
+  const angleInRadians = ((angleInDegrees - 90) * Math.PI) / 180.0;
+  return {
+    x: cx + r * Math.cos(angleInRadians),
+    y: cy + r * Math.sin(angleInRadians),
+  };
+}
+
+function describeSectorPath(cx: number, cy: number, r: number, startAngle: number, endAngle: number) {
+  const start = polarToCartesian(cx, cy, r, endAngle);
+  const end = polarToCartesian(cx, cy, r, startAngle);
+  const largeArcFlag = endAngle - startAngle <= 180 ? '0' : '1';
+  return ['M', cx, cy, 'L', start.x, start.y, 'A', r, r, 0, largeArcFlag, 0, end.x, end.y, 'Z'].join(
+    ' '
+  );
+}
+
 export default function CuponeraApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -244,8 +273,22 @@ export default function CuponeraApp() {
   const [category, setCategory] = useState<Category>('romance');
   const [couponFolderId, setCouponFolderId] = useState<string>('');
 
+  const [showRoulette, setShowRoulette] = useState(false);
+  const [isSpinning, setIsSpinning] = useState(false);
+  const [rouletteAngle, setRouletteAngle] = useState(0);
+  const [rouletteWinner, setRouletteWinner] = useState<CouponItem | null>(null);
+  const [rouletteNote, setRouletteNote] = useState('');
+  const [redeemingWinner, setRedeemingWinner] = useState(false);
+
   const loadedUserIdRef = useRef<string | null>(null);
   const loadingInFlightRef = useRef(false);
+  const spinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1284,11 +1327,84 @@ export default function CuponeraApp() {
       return 0;
     });
 
+  const roulettePool = !isHistoryView ? visibleCoupons : [];
+  const wheelSlices = roulettePool.slice(0, 12);
+
+  const openRouletteModal = () => {
+    if (roulettePool.length === 0) {
+      setToast('No hay cupones disponibles en esta vista para sortear.');
+      return;
+    }
+    setRouletteWinner(null);
+    setRouletteNote('');
+    setIsSpinning(false);
+    setShowRoulette(true);
+  };
+
+  const closeRouletteModal = () => {
+    if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+    setIsSpinning(false);
+    setShowRoulette(false);
+  };
+
+  const handleSpinRoulette = () => {
+    if (isSpinning || roulettePool.length === 0) return;
+    setIsSpinning(true);
+    setRouletteWinner(null);
+    setRouletteNote('');
+
+    const chosenIndex = Math.floor(Math.random() * roulettePool.length);
+    const chosenCoupon = roulettePool[chosenIndex];
+
+    const sliceCount = Math.max(wheelSlices.length, 1);
+    const visualIndex = chosenIndex % sliceCount;
+    const sliceAngle = 360 / sliceCount;
+    const targetSectorCenter = visualIndex * sliceAngle + sliceAngle / 2;
+
+    const normalizedCurrent = ((rouletteAngle % 360) + 360) % 360;
+    const desiredFinalMod = (360 - targetSectorCenter) % 360;
+    const delta = (desiredFinalMod - normalizedCurrent + 360) % 360;
+    const extraSpins = 360 * 6;
+    const nextAngle = rouletteAngle + extraSpins + delta;
+
+    setRouletteAngle(nextAngle);
+
+    if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+    spinTimeoutRef.current = setTimeout(() => {
+      setIsSpinning(false);
+      setRouletteWinner(chosenCoupon);
+    }, 3250);
+  };
+
+  const handleRedeemRouletteWinner = async () => {
+    if (!rouletteWinner || redeemingWinner) return;
+    setRedeemingWinner(true);
+    await handleRedeem(rouletteWinner.id, rouletteNote);
+    setRedeemingWinner(false);
+    setShowRoulette(false);
+    setRouletteWinner(null);
+    setRouletteNote('');
+  };
+
   const memberNames = otherMembers
     .map((m) => m.display_name || m.email || 'Integrante')
     .join(', ');
 
   const myAvatar = getAvatarStyle(profile?.avatar_color);
+
+  const winnerCanRedeem = rouletteWinner
+    ? scope === 'personal'
+      ? true
+      : rouletteWinner.created_by !== user.id
+    : false;
+
+  const winnerCreator = rouletteWinner
+    ? allRelatedProfiles.find((m) => m.id === rouletteWinner.created_by)
+    : null;
+
+  const winnerFolder = rouletteWinner
+    ? folders.find((f) => f.id === rouletteWinner.folder_id)
+    : null;
 
   return (
     <main className="min-h-screen bg-slate-50 pb-24">
@@ -1324,6 +1440,16 @@ export default function CuponeraApp() {
                 className="flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-2.5 py-2 rounded-xl transition cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" /> App
+              </button>
+            )}
+            {!(scope === 'shared' && !activeCouple) && !isHistoryView && roulettePool.length > 0 && (
+              <button
+                type="button"
+                onClick={openRouletteModal}
+                title="Sortear un cupón disponible"
+                className="flex items-center gap-1 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold px-2.5 py-2 rounded-xl transition cursor-pointer"
+              >
+                <Dices className="w-3.5 h-3.5" /> Ruleta
               </button>
             )}
             {!(scope === 'shared' && !activeCouple) && (
@@ -2059,6 +2185,184 @@ export default function CuponeraApp() {
           </div>
         )}
       </section>
+
+      {showRoulette && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center">
+                  <Dices className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900">Ruleta de Cupones</h2>
+                  <p className="text-[11px] text-slate-500">
+                    {roulettePool.length}{' '}
+                    {roulettePool.length === 1 ? 'cupón en juego' : 'cupones en juego'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeRouletteModal}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="relative flex flex-col items-center justify-center pt-3 pb-1">
+              <div className="z-10 -mb-2.5 w-0 h-0 border-l-[11px] border-l-transparent border-r-[11px] border-r-transparent border-t-[18px] border-t-slate-900 drop-shadow" />
+
+              <div className="relative w-64 h-64 rounded-full p-2 bg-slate-900 shadow-inner">
+                <div
+                  className="w-full h-full rounded-full overflow-hidden"
+                  style={{
+                    transform: `rotate(${rouletteAngle}deg)`,
+                    transition: isSpinning
+                      ? 'transform 3.2s cubic-bezier(0.15, 0.85, 0.25, 1)'
+                      : 'none',
+                  }}
+                >
+                  <svg viewBox="0 0 200 200" className="w-full h-full">
+                    {wheelSlices.length === 1 ? (
+                      <g>
+                        <circle cx="100" cy="100" r="98" fill={ROULETTE_COLORS[0]} />
+                        <text
+                          x="100"
+                          y="64"
+                          fill="#ffffff"
+                          fontSize="11"
+                          fontWeight="800"
+                          textAnchor="middle"
+                        >
+                          {wheelSlices[0].title.slice(0, 18)}
+                        </text>
+                      </g>
+                    ) : (
+                      wheelSlices.map((item, idx) => {
+                        const sliceAngle = 360 / wheelSlices.length;
+                        const startAngle = idx * sliceAngle;
+                        const endAngle = startAngle + sliceAngle;
+                        const midAngle = startAngle + sliceAngle / 2;
+                        const textPos = polarToCartesian(100, 100, 62, midAngle);
+                        const label =
+                          item.title.length > 13 ? `${item.title.slice(0, 12)}…` : item.title;
+
+                        return (
+                          <g key={item.id}>
+                            <path
+                              d={describeSectorPath(100, 100, 98, startAngle, endAngle)}
+                              fill={ROULETTE_COLORS[idx % ROULETTE_COLORS.length]}
+                              stroke="#ffffff"
+                              strokeWidth="1.5"
+                            />
+                            <text
+                              x={textPos.x}
+                              y={textPos.y}
+                              fill="#ffffff"
+                              fontSize="8.5"
+                              fontWeight="800"
+                              textAnchor="middle"
+                              dominantBaseline="middle"
+                              transform={`rotate(${midAngle - 90}, ${textPos.x}, ${textPos.y})`}
+                            >
+                              {label}
+                            </text>
+                          </g>
+                        );
+                      })
+                    )}
+                    <circle cx="100" cy="100" r="18" fill="#0f172a" stroke="#ffffff" strokeWidth="3" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            {rouletteWinner ? (
+              <div className="rounded-2xl bg-rose-50/80 border border-rose-200 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-rose-600">
+                      ¡Salió sorteado!
+                    </p>
+                    <h3 className="text-base font-extrabold text-slate-900 mt-0.5">
+                      {rouletteWinner.title}
+                    </h3>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      getCategoryMeta(rouletteWinner.category).badgeClass
+                    }`}
+                  >
+                    {getCategoryMeta(rouletteWinner.category).label}
+                  </span>
+                </div>
+
+                {rouletteWinner.description && (
+                  <p className="text-xs text-slate-600">{rouletteWinner.description}</p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                  {scope === 'shared' && (
+                    <span>
+                      {rouletteWinner.created_by === user.id
+                        ? 'Creado por vos'
+                        : `De ${winnerCreator?.display_name || winnerCreator?.email || 'un integrante'}`}
+                    </span>
+                  )}
+                  {winnerFolder && (
+                    <span className="inline-flex items-center gap-1 bg-white border border-slate-200 px-2 py-0.5 rounded-full font-bold text-slate-700">
+                      <Folder className="w-2.5 h-2.5" /> {winnerFolder.name}
+                    </span>
+                  )}
+                </div>
+
+                {winnerCanRedeem ? (
+                  <div className="space-y-2 pt-1">
+                    <input
+                      type="text"
+                      value={rouletteNote}
+                      onChange={(e) => setRouletteNote(e.target.value)}
+                      placeholder="Nota opcional al canjear (ej: Hoy a la noche)"
+                      className="w-full rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      disabled={redeemingWinner}
+                      onClick={handleRedeemRouletteWinner}
+                      className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-xl text-xs transition cursor-pointer"
+                    >
+                      {redeemingWinner ? 'Canjeando...' : 'Canjear este cupón ahora'}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 rounded-xl px-3 py-2">
+                    Este cupón lo creaste vos: le toca canjearlo a tu pareja.
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleSpinRoulette}
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 rounded-xl text-xs transition cursor-pointer"
+                >
+                  Girar de nuevo
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isSpinning}
+                onClick={handleSpinRoulette}
+                className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-white font-extrabold py-3 rounded-xl text-sm transition cursor-pointer shadow-xs"
+              >
+                {isSpinning ? 'Girando...' : '¡Girar ruleta!'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {showFolderModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
