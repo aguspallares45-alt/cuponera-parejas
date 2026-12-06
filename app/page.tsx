@@ -2449,7 +2449,7 @@ export default function CuponeraApp() {
             >
               <Swords className="w-3.5 h-3.5" /> Desafío
             </button>
-            {hasActiveSpace && !isHistoryView && roulettePool.length > 0 && (
+           {hasActiveSpace && !isHistoryView && (
               <button
                 type="button"
                 onClick={openRouletteModal}
