@@ -37,6 +37,10 @@ import {
   Flame,
   ChevronDown,
   ChevronUp,
+  Gift,
+  Camera,
+  CalendarHeart,
+  Eye,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
@@ -91,6 +95,21 @@ interface CouponItem {
   max_uses?: number | null;
   uses_count?: number | null;
   reaction?: string | null;
+  is_scratch?: boolean | null;
+  scratched_at?: string | null;
+  memory_photo_url?: string | null;
+}
+
+interface SpecialDateItem {
+  id: string;
+  couple_id: string;
+  created_by: string;
+  title: string;
+  event_date: string; // YYYY-MM-DD
+  coupon_title: string;
+  coupon_description?: string | null;
+  coupon_category: Category;
+  unlocked_year?: number | null;
 }
 
 interface UndoRedeemState {
@@ -207,6 +226,231 @@ function getUsesCount(coupon: CouponItem): number {
   return Math.max(0, coupon.uses_count ?? (coupon.status === 'redeemed' ? 1 : 0));
 }
 
+// Lunes 00:00 de la semana de una fecha dada para calcular rachas semanales consecutivas
+function getWeekStartTimestamp(date: Date): number {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay(); // 0 domingo, 1 lunes...
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function computeWeeklyStreak(redeemedCoupons: CouponItem[]): number {
+  const weekSet = new Set<number>();
+  for (const c of redeemedCoupons) {
+    if (!c.redeemed_at) continue;
+    const dt = new Date(c.redeemed_at);
+    if (!Number.isNaN(dt.getTime())) {
+      weekSet.add(getWeekStartTimestamp(dt));
+    }
+  }
+  if (weekSet.size === 0) return 0;
+
+  const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
+  const currentWeekStart = getWeekStartTimestamp(new Date());
+  const lastWeekStart = currentWeekStart - oneWeekMs;
+
+  let cursor = weekSet.has(currentWeekStart)
+    ? currentWeekStart
+    : weekSet.has(lastWeekStart)
+    ? lastWeekStart
+    : null;
+
+  if (cursor === null) return 0;
+
+  let streak = 0;
+  while (weekSet.has(cursor)) {
+    streak += 1;
+    cursor -= oneWeekMs;
+  }
+  return streak;
+}
+
+async function compressImageFile(file: File): Promise<{ blob: Blob; dataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 900;
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          if (width > height) {
+            height = Math.round((height * maxSide) / width);
+            width = maxSide;
+          } else {
+            width = Math.round((width * maxSide) / height);
+            height = maxSide;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas no disponible'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        canvas.toBlob(
+          (blob) => {
+            if (blob) resolve({ blob, dataUrl });
+            else reject(new Error('No se pudo comprimir'));
+          },
+          'image/jpeg',
+          0.72
+        );
+      };
+      img.onerror = () => reject(new Error('Imagen inválida'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('Error leyendo archivo'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function ScratchCouponCard({
+  coupon,
+  authorLabel,
+  onReveal,
+}: {
+  coupon: CouponItem;
+  authorLabel: string;
+  onReveal: (couponId: string) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isDrawingRef = useRef(false);
+  const revealedRef = useRef(false);
+  const [percentScratched, setPercentScratched] = useState(0);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(260, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(130, Math.floor(rect.height * dpr));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.scale(dpr, dpr);
+    const w = rect.width || 300;
+    const h = rect.height || 140;
+
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#f43f5e');
+    grad.addColorStop(0.5, '#ec4899');
+    grad.addColorStop(1, '#f59e0b');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Puntos decorativos tipo raspadita
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    for (let x = 14; x < w; x += 22) {
+      for (let y = 14; y < h; y += 22) {
+        ctx.beginPath();
+        ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🎁 ¡Cupón sorpresa!', w / 2, h / 2 - 6);
+    ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Raspá acá con el dedo para descubrirlo', w / 2, h / 2 + 14);
+  }, [coupon.id]);
+
+  const checkClearProgress = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || revealedRef.current) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let transparent = 0;
+    const step = 32;
+    let total = 0;
+    for (let i = 3; i < imgData.length; i += step) {
+      total += 1;
+      if (imgData[i] < 128) transparent += 1;
+    }
+    const pct = total > 0 ? Math.round((transparent / total) * 100) : 0;
+    setPercentScratched(pct);
+    if (pct >= 42 && !revealedRef.current) {
+      revealedRef.current = true;
+      onReveal(coupon.id);
+    }
+  };
+
+  const scratchAt = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas || revealedRef.current) return;
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const x = (clientX - rect.left) * dpr;
+    const y = (clientY - rect.top) * dpr;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath();
+    ctx.arc(x, y, 22 * dpr, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  return (
+    <div className="relative rounded-2xl border-2 border-rose-300 bg-white p-4 shadow-xs overflow-hidden">
+      <div className="space-y-1.5 pr-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-700">
+            <Gift className="w-3 h-3" /> Sorpresa · {authorLabel}
+          </span>
+          <button
+            type="button"
+            onClick={() => onReveal(coupon.id)}
+            className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:underline cursor-pointer z-20 relative"
+          >
+            <Eye className="w-3 h-3" /> Revelar todo
+          </button>
+        </div>
+        <h3 className="text-base font-extrabold text-slate-900">{coupon.title}</h3>
+        {coupon.description && <p className="text-xs text-slate-600">{coupon.description}</p>}
+      </div>
+
+      <canvas
+        ref={canvasRef}
+        onPointerDown={(e) => {
+          isDrawingRef.current = true;
+          scratchAt(e.clientX, e.clientY);
+        }}
+        onPointerMove={(e) => {
+          if (!isDrawingRef.current) return;
+          scratchAt(e.clientX, e.clientY);
+        }}
+        onPointerUp={() => {
+          isDrawingRef.current = false;
+          checkClearProgress();
+        }}
+        onPointerLeave={() => {
+          if (isDrawingRef.current) {
+            isDrawingRef.current = false;
+            checkClearProgress();
+          }
+        }}
+        className="absolute inset-0 w-full h-full touch-none cursor-crosshair z-10 rounded-2xl"
+      />
+      {percentScratched > 0 && percentScratched < 42 && (
+        <span className="pointer-events-none absolute bottom-1.5 right-2.5 z-20 text-[10px] font-extrabold text-white drop-shadow">
+          {percentScratched}% raspado
+        </span>
+      )}
+    </div>
+  );
+}
+
 function urlBase64ToUint8Array(base64String: string) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -319,6 +563,7 @@ export default function CuponeraApp() {
   const [allRelatedProfiles, setAllRelatedProfiles] = useState<Profile[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [coupons, setCoupons] = useState<CouponItem[]>([]);
+  const [specialDates, setSpecialDates] = useState<SpecialDateItem[]>([]);
 
   const [scope, setScope] = useState<'shared' | 'personal'>('personal');
   const [ownershipFilter, setOwnershipFilter] = useState<OwnershipFilter>('ALL');
@@ -337,6 +582,18 @@ export default function CuponeraApp() {
 
   // Estadísticas colapsables
   const [showStats, setShowStats] = useState<boolean>(false);
+
+  // Subida de foto recuerdo en historial
+  const [uploadingPhotoForId, setUploadingPhotoForId] = useState<string | null>(null);
+
+  // Modal de fechas especiales
+  const [showSpecialDatesModal, setShowSpecialDatesModal] = useState(false);
+  const [specialTitleInput, setSpecialTitleInput] = useState('');
+  const [specialDateInput, setSpecialDateInput] = useState('');
+  const [specialCouponTitleInput, setSpecialCouponTitleInput] = useState('');
+  const [specialCouponDescInput, setSpecialCouponDescInput] = useState('');
+  const [specialCouponCatInput, setSpecialCouponCatInput] = useState<Category>('romance');
+  const [savingSpecialDate, setSavingSpecialDate] = useState(false);
 
   const [coupleNameInput, setCoupleNameInput] = useState('Nuestra Cuponera');
   const [inviteCodeInput, setInviteCodeInput] = useState('');
@@ -357,7 +614,7 @@ export default function CuponeraApp() {
   const [editingFolder, setEditingFolder] = useState<FolderItem | null>(null);
   const [folderNameInput, setFolderNameInput] = useState('');
 
-  // Crear / Editar cupón (incluye vencimiento y límite de usos)
+  // Crear / Editar cupón
   const [showCreate, setShowCreate] = useState(false);
   const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -366,6 +623,7 @@ export default function CuponeraApp() {
   const [couponFolderId, setCouponFolderId] = useState<string>('');
   const [expiresDateInput, setExpiresDateInput] = useState<string>('');
   const [maxUsesInput, setMaxUsesInput] = useState<number>(1);
+  const [isScratchInput, setIsScratchInput] = useState<boolean>(false);
 
   const [showRoulette, setShowRoulette] = useState(false);
   const [isSpinning, setIsSpinning] = useState(false);
@@ -388,6 +646,7 @@ export default function CuponeraApp() {
 
   const loadedUserIdRef = useRef<string | null>(null);
   const loadingInFlightRef = useRef(false);
+  const unlockedDatesCheckedRef = useRef<Set<string>>(new Set());
   const spinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tickIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const confettiTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -415,7 +674,9 @@ export default function CuponeraApp() {
     (kind: 'tick' | 'win' | 'coin') => {
       if (!soundEnabled || typeof window === 'undefined') return;
       try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
         if (!audioCtxRef.current) {
           audioCtxRef.current = new AudioCtx();
@@ -456,7 +717,7 @@ export default function CuponeraApp() {
           osc.stop(now + 0.36);
         }
       } catch {
-        // Ignorar errores de audio en navegadores restrictivos
+        // Ignorar errores de audio
       }
     },
     [soundEnabled]
@@ -630,6 +891,7 @@ export default function CuponeraApp() {
           profileListResult,
           folderResult,
           couponResult,
+          specialResult,
         ] = await withTimeout(
           Promise.all([
             supabase.from('couple_members').select('*'),
@@ -637,12 +899,14 @@ export default function CuponeraApp() {
             supabase.from('profiles').select('*'),
             supabase.from('folders').select('*').order('created_at', { ascending: true }),
             supabase.from('coupons').select('*').order('created_at', { ascending: false }),
+            supabase.from('couple_special_dates').select('*').order('event_date', { ascending: true }),
           ]),
           8000,
           [
             { data: [] },
             { data: [] },
             { data: [resolvedProfile] },
+            { data: [] },
             { data: [] },
             { data: [] },
           ] as const
@@ -690,6 +954,7 @@ export default function CuponeraApp() {
         setAllRelatedProfiles(mergedProfiles);
         setFolders((folderResult.data as FolderItem[]) || []);
         setCoupons((couponResult.data as CouponItem[]) || []);
+        setSpecialDates((specialResult.data as SpecialDateItem[]) || []);
 
         setActiveCoupleId(candidateId);
         if (!options?.silent) {
@@ -709,6 +974,69 @@ export default function CuponeraApp() {
     },
     []
   );
+
+  // Desbloqueo automático de cupones de fechas especiales cuando llega el día/mes
+  useEffect(() => {
+    if (!user || !activeCoupleId || specialDates.length === 0) return;
+
+    const today = new Date();
+    const currentYear = today.getFullYear();
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    const dd = String(today.getDate()).padStart(2, '0');
+    const todayMonthDay = `${mm}-${dd}`;
+
+    const dueDates = specialDates.filter((sd) => {
+      if (sd.couple_id !== activeCoupleId) return false;
+      if (sd.unlocked_year === currentYear) return false;
+      if (unlockedDatesCheckedRef.current.has(`${sd.id}-${currentYear}`)) return false;
+      const parts = sd.event_date.split('-');
+      if (parts.length !== 3) return false;
+      return `${parts[1]}-${parts[2]}` === todayMonthDay;
+    });
+
+    if (dueDates.length === 0) return;
+
+    dueDates.forEach(async (sd) => {
+      const key = `${sd.id}-${currentYear}`;
+      unlockedDatesCheckedRef.current.add(key);
+
+      const { error: lockErr } = await supabase
+        .from('couple_special_dates')
+        .update({ unlocked_year: currentYear })
+        .eq('id', sd.id)
+        .or(`unlocked_year.is.null,unlocked_year.neq.${currentYear}`);
+
+      if (lockErr) return;
+
+      const baseCoupon = {
+        title: `🎉 ${sd.coupon_title}`,
+        description:
+          sd.coupon_description?.trim() || `Cupón automático por fecha especial: ${sd.title}`,
+        category: sd.coupon_category || 'romance',
+        scope: 'shared' as const,
+        created_by: sd.created_by,
+        recipient_id: null,
+        couple_id: activeCoupleId,
+        folder_id: null,
+        status: 'active' as const,
+      };
+
+      const { data: created } = await supabase
+        .from('coupons')
+        .insert({ ...baseCoupon, is_scratch: true, max_uses: 1, uses_count: 0 })
+        .select()
+        .single();
+
+      if (created) {
+        setCoupons((prev) => [created as CouponItem, ...prev]);
+        setSpecialDates((prev) =>
+          prev.map((item) => (item.id === sd.id ? { ...item, unlocked_year: currentYear } : item))
+        );
+        playTone('win');
+        setToast(`🎂 ¡Hoy es "${sd.title}"! Se desbloqueó un cupón sorpresa para raspar.`);
+      }
+    });
+  }, [user, activeCoupleId, specialDates, playTone]);
 
   useEffect(() => {
     let active = true;
@@ -744,6 +1072,7 @@ export default function CuponeraApp() {
         setAllRelatedProfiles([]);
         setFolders([]);
         setCoupons([]);
+        setSpecialDates([]);
         return;
       }
 
@@ -903,6 +1232,7 @@ export default function CuponeraApp() {
     setCouponFolderId('');
     setExpiresDateInput('');
     setMaxUsesInput(1);
+    setIsScratchInput(false);
     setShowCreate(false);
   };
 
@@ -918,6 +1248,7 @@ export default function CuponeraApp() {
     setCouponFolderId(selectedFolderId !== 'ALL' ? selectedFolderId : '');
     setExpiresDateInput('');
     setMaxUsesInput(1);
+    setIsScratchInput(false);
     setShowCreate(true);
   };
 
@@ -930,6 +1261,7 @@ export default function CuponeraApp() {
     setCategory(target.category);
     setCouponFolderId(target.folder_id || '');
     setMaxUsesInput(getMaxUses(target));
+    setIsScratchInput(Boolean(target.is_scratch && !target.scratched_at));
     if (target.expires_at) {
       const d = new Date(target.expires_at);
       if (!Number.isNaN(d.getTime())) {
@@ -1173,6 +1505,7 @@ export default function CuponeraApp() {
 
     const cleanMaxUses = Math.max(1, Math.min(20, Number(maxUsesInput) || 1));
     const expiresIso = buildExpiresIso(expiresDateInput);
+    const applyScratch = scope === 'shared' ? isScratchInput : false;
 
     if (editingCouponId) {
       const existing = coupons.find((c) => c.id === editingCouponId);
@@ -1192,6 +1525,8 @@ export default function CuponeraApp() {
         expires_at: expiresIso,
         max_uses: cleanMaxUses,
         status: nextStatus,
+        is_scratch: applyScratch,
+        scratched_at: applyScratch ? null : existing?.scratched_at || null,
       };
 
       let { data, error } = await supabase
@@ -1209,7 +1544,13 @@ export default function CuponeraApp() {
           .select()
           .single();
         data = fallback.data
-          ? { ...fallback.data, expires_at: expiresIso, max_uses: cleanMaxUses, status: nextStatus }
+          ? {
+              ...fallback.data,
+              expires_at: expiresIso,
+              max_uses: cleanMaxUses,
+              status: nextStatus,
+              is_scratch: applyScratch,
+            }
           : null;
         error = fallback.error;
       }
@@ -1241,6 +1582,9 @@ export default function CuponeraApp() {
       max_uses: cleanMaxUses,
       uses_count: 0,
       reaction: null,
+      is_scratch: applyScratch,
+      scratched_at: null,
+      memory_photo_url: null,
     };
 
     let { data, error } = await supabase.from('coupons').insert(extendedPayload).select().single();
@@ -1254,6 +1598,9 @@ export default function CuponeraApp() {
             max_uses: cleanMaxUses,
             uses_count: 0,
             reaction: null,
+            is_scratch: applyScratch,
+            scratched_at: null,
+            memory_photo_url: null,
           }
         : null;
       error = fallback.error;
@@ -1265,19 +1612,117 @@ export default function CuponeraApp() {
       if (scope === 'shared' && activeCoupleId) {
         triggerCouplePush(
           activeCoupleId,
-          `🎟️ Nuevo cupón de ${resolvedDisplayName}`,
-          title.trim()
+          applyScratch
+            ? `🎁 ${resolvedDisplayName} te mandó un cupón sorpresa`
+            : `🎟️ Nuevo cupón de ${resolvedDisplayName}`,
+          applyScratch ? 'Entrá y raspalo para descubrir qué es' : title.trim()
         );
       }
       setUndoRedeem(null);
       setToast(
         scope === 'shared'
-          ? `¡Cupón enviado a "${activeCouple?.name || 'el espacio'}"!`
+          ? applyScratch
+            ? '¡Cupón sorpresa enviado! Tu pareja tendrá que rasparlo para descubrirlo.'
+            : `¡Cupón enviado a "${activeCouple?.name || 'el espacio'}"!`
           : 'Cupón guardado en tu perfil individual.'
       );
     }
 
     resetCouponForm();
+  };
+
+  const handleRevealScratch = async (couponId: string) => {
+    const nowIso = new Date().toISOString();
+    setCoupons((prev) =>
+      prev.map((c) => (c.id === couponId ? { ...c, scratched_at: nowIso } : c))
+    );
+    playTone('win');
+    setToast('🎉 ¡Cupón sorpresa descubierto!');
+    await supabase.from('coupons').update({ scratched_at: nowIso }).eq('id', couponId);
+  };
+
+  const handleUploadMemoryPhoto = async (couponId: string, file: File) => {
+    if (!user) return;
+    setUploadingPhotoForId(couponId);
+
+    try {
+      const { blob, dataUrl } = await compressImageFile(file);
+      const path = `${user.id}/${couponId}-${Date.now()}.jpg`;
+      let finalUrl = dataUrl;
+
+      const { error: uploadErr } = await supabase.storage
+        .from('coupon-memories')
+        .upload(path, blob, { contentType: 'image/jpeg', upsert: true });
+
+      if (!uploadErr) {
+        const { data: pubData } = supabase.storage.from('coupon-memories').getPublicUrl(path);
+        if (pubData?.publicUrl) {
+          finalUrl = pubData.publicUrl;
+        }
+      }
+
+      setCoupons((prev) =>
+        prev.map((c) => (c.id === couponId ? { ...c, memory_photo_url: finalUrl } : c))
+      );
+
+      const { error: dbErr } = await supabase
+        .from('coupons')
+        .update({ memory_photo_url: finalUrl })
+        .eq('id', couponId);
+
+      if (!dbErr) {
+        playTone('coin');
+        setToast('📸 ¡Foto de recuerdo guardada en el historial!');
+      } else {
+        setToast('Foto cargada en vista previa (ejecutá el SQL para guardarla en la nube).');
+      }
+    } catch {
+      setToast('No se pudo procesar la foto seleccionada.');
+    }
+
+    setUploadingPhotoForId(null);
+  };
+
+  const handleCreateSpecialDate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !activeCoupleId || !specialTitleInput.trim() || !specialDateInput || !specialCouponTitleInput.trim()) {
+      return;
+    }
+
+    setSavingSpecialDate(true);
+    const { data, error } = await supabase
+      .from('couple_special_dates')
+      .insert({
+        couple_id: activeCoupleId,
+        created_by: user.id,
+        title: specialTitleInput.trim(),
+        event_date: specialDateInput,
+        coupon_title: specialCouponTitleInput.trim(),
+        coupon_description: specialCouponDescInput.trim() || null,
+        coupon_category: specialCouponCatInput,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      setSpecialDates((prev) => [...prev, data as SpecialDateItem]);
+      setSpecialTitleInput('');
+      setSpecialDateInput('');
+      setSpecialCouponTitleInput('');
+      setSpecialCouponDescInput('');
+      setSpecialCouponCatInput('romance');
+      playTone('coin');
+      setToast('📅 ¡Fecha especial agendada! El cupón se desbloqueará automáticamente ese día.');
+    } else {
+      setToast('No se pudo guardar la fecha especial (verificá que hayas ejecutado el SQL).');
+    }
+    setSavingSpecialDate(false);
+  };
+
+  const handleDeleteSpecialDate = async (id: string) => {
+    await supabase.from('couple_special_dates').delete().eq('id', id);
+    setSpecialDates((prev) => prev.filter((d) => d.id !== id));
+    setToast('Fecha especial eliminada.');
   };
 
   const handleRepeatCoupon = async (sourceCoupon: CouponItem) => {
@@ -1303,7 +1748,16 @@ export default function CuponeraApp() {
     const maxUses = getMaxUses(sourceCoupon);
     let { data, error } = await supabase
       .from('coupons')
-      .insert({ ...basePayload, max_uses: maxUses, uses_count: 0, expires_at: null, reaction: null })
+      .insert({
+        ...basePayload,
+        max_uses: maxUses,
+        uses_count: 0,
+        expires_at: null,
+        reaction: null,
+        is_scratch: false,
+        scratched_at: null,
+        memory_photo_url: null,
+      })
       .select()
       .single();
 
@@ -1333,10 +1787,7 @@ export default function CuponeraApp() {
     );
     playTone('tick');
 
-    await supabase
-      .from('coupons')
-      .update({ reaction: nextReaction })
-      .eq('id', couponId);
+    await supabase.from('coupons').update({ reaction: nextReaction }).eq('id', couponId);
   };
 
   const handleSendPersonalToPartner = async (couponId: string) => {
@@ -1402,6 +1853,7 @@ export default function CuponeraApp() {
     const extendedUpdate = {
       ...baseUpdate,
       uses_count: nextUses,
+      scratched_at: target.scratched_at || nowIso,
     };
 
     let { data, error } = await supabase
@@ -1646,7 +2098,8 @@ export default function CuponeraApp() {
     scope === 'personal' ? c.scope === 'personal' : c.scope === 'shared' && c.couple_id === activeCoupleId
   );
 
-  // Activos: estado active y no vencidos (los vencidos o ya canjeados por completo pasan al historial)
+  const scopedSpecialDates = specialDates.filter((d) => d.couple_id === activeCoupleId);
+
   const activeScopedCoupons = scopedCoupons.filter(
     (c) => c.status === 'active' && !isCouponExpired(c.expires_at)
   );
@@ -1692,7 +2145,7 @@ export default function CuponeraApp() {
       return 0;
     });
 
-  // Estadísticas del espacio o perfil actual
+  // Estadísticas y racha semanal
   const stats = useMemo(() => {
     const redeemedList = scopedCoupons
       .filter((c) => c.status === 'redeemed')
@@ -1726,12 +2179,14 @@ export default function CuponeraApp() {
     const createdByMe = scopedCoupons.filter((c) => c.created_by === user.id).length;
     const createdByPartner = scopedCoupons.filter((c) => c.created_by !== user.id).length;
     const lastPlan = redeemedList[0] || null;
+    const weeklyStreak = computeWeeklyStreak(redeemedList);
 
     return {
       totalCoupons: scopedCoupons.length,
       redeemedCount: redeemedList.length,
       createdByMe,
       createdByPartner,
+      weeklyStreak,
       topCategoryLabel: topCategory ? getCategoryMeta(topCategory).label : 'Sin datos aún',
       lastPlanTitle: lastPlan ? lastPlan.title : 'Ninguno todavía',
       lastPlanDate: lastPlan?.redeemed_at ? formatDateLabel(lastPlan.redeemed_at) : null,
@@ -1765,12 +2220,15 @@ export default function CuponeraApp() {
     setClearingHistory(false);
   };
 
-  const roulettePool = !isHistoryView ? visibleCoupons : [];
+  // En la ruleta entran solo los cupones que no estén ocultos por raspadita sin abrir
+  const roulettePool = !isHistoryView
+    ? visibleCoupons.filter((c) => !(c.is_scratch && !c.scratched_at && c.created_by !== user.id))
+    : [];
   const wheelSlices = roulettePool.slice(0, 12);
 
   const openRouletteModal = () => {
     if (roulettePool.length === 0) {
-      setToast('No hay cupones disponibles en esta vista para sortear.');
+      setToast('No hay cupones descubiertos disponibles en esta vista para sortear.');
       return;
     }
     if (confettiTimeoutRef.current) clearTimeout(confettiTimeoutRef.current);
@@ -1937,11 +2395,22 @@ export default function CuponeraApp() {
               {profile?.avatar_emoji || '❤️'}
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm font-extrabold text-slate-900 leading-tight truncate">
-                {scope === 'shared'
-                  ? activeCouple?.name || 'Nuestra Pareja'
-                  : `Perfil de ${resolvedDisplayName}`}
-              </h1>
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-sm font-extrabold text-slate-900 leading-tight truncate">
+                  {scope === 'shared'
+                    ? activeCouple?.name || 'Nuestra Pareja'
+                    : `Perfil de ${resolvedDisplayName}`}
+                </h1>
+                {stats.weeklyStreak > 0 && (
+                  <span
+                    title="Semanas seguidas canjeando cupones"
+                    className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800"
+                  >
+                    <Flame className="w-2.5 h-2.5 fill-amber-500 text-amber-600" />
+                    {stats.weeklyStreak}s
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-slate-500 truncate">
                 {dataLoading && coupons.length === 0
                   ? 'Sincronizando cupones...'
@@ -2246,7 +2715,7 @@ export default function CuponeraApp() {
           </div>
         )}
 
-        {/* Estadísticas rápidas */}
+        {/* Estadísticas + Racha Semanal */}
         {!(scope === 'shared' && !activeCouple) && (
           <div className="rounded-2xl bg-white border border-slate-200 p-3.5">
             <button
@@ -2263,7 +2732,9 @@ export default function CuponeraApp() {
                     Estadísticas · {stats.redeemedCount} canjeados de {stats.totalCoupons}
                   </p>
                   <p className="text-[11px] text-slate-500">
-                    Top: {stats.topCategoryLabel}
+                    Racha: {stats.weeklyStreak}{' '}
+                    {stats.weeklyStreak === 1 ? 'semana seguida' : 'semanas seguidas'} · Top:{' '}
+                    {stats.topCategoryLabel}
                   </p>
                 </div>
               </div>
@@ -2274,6 +2745,13 @@ export default function CuponeraApp() {
 
             {showStats && (
               <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded-xl bg-amber-50/70 border border-amber-100 p-2.5">
+                  <p className="text-[10px] font-bold uppercase text-amber-700">Racha semanal</p>
+                  <p className="text-sm font-extrabold text-slate-900 mt-0.5 flex items-center gap-1">
+                    <Flame className="w-3.5 h-3.5 text-amber-600 fill-amber-500" />
+                    {stats.weeklyStreak} {stats.weeklyStreak === 1 ? 'semana' : 'semanas'}
+                  </p>
+                </div>
                 <div className="rounded-xl bg-slate-50 p-2.5">
                   <p className="text-[10px] font-bold uppercase text-slate-400">Creados por vos</p>
                   <p className="text-sm font-extrabold text-slate-900 mt-0.5">{stats.createdByMe}</p>
@@ -2293,6 +2771,12 @@ export default function CuponeraApp() {
                     </p>
                   </div>
                 )}
+                <div className="rounded-xl bg-slate-50 p-2.5">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Categoría favorita</p>
+                  <p className="text-sm font-extrabold text-slate-900 mt-0.5">
+                    {stats.topCategoryLabel}
+                  </p>
+                </div>
                 <div className="col-span-2 rounded-xl bg-rose-50/60 border border-rose-100 p-2.5">
                   <p className="text-[10px] font-bold uppercase text-rose-600">Último plan canjeado</p>
                   <p className="text-xs font-extrabold text-slate-900 mt-0.5 truncate">
@@ -2465,23 +2949,33 @@ export default function CuponeraApp() {
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
-                disabled={managingSpace}
-                onClick={handleLeaveCouple}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                onClick={() => setShowSpecialDatesModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
               >
-                <UserMinus className="w-3.5 h-3.5" /> Salir
+                <CalendarHeart className="w-3.5 h-3.5" /> Fechas especiales ({scopedSpecialDates.length})
               </button>
-              <button
-                type="button"
-                disabled={managingSpace}
-                onClick={handleDeleteCouple}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" /> Borrar cuponera
-              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={managingSpace}
+                  onClick={handleLeaveCouple}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  <UserMinus className="w-3.5 h-3.5" /> Salir
+                </button>
+                <button
+                  type="button"
+                  disabled={managingSpace}
+                  onClick={handleDeleteCouple}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Borrar
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -2575,7 +3069,7 @@ export default function CuponeraApp() {
               <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-1.5">
                 <p className="text-sm font-bold text-slate-700">No hay cupones en el historial.</p>
                 <p className="text-xs text-slate-500">
-                  Cuando canjees un cupón va a aparecer acá con su fecha, hora, reacción y botón para repetir.
+                  Cuando canjees un cupón va a aparecer acá con su foto de recuerdo, reacción y botón para repetir.
                 </p>
               </div>
             ) : (
@@ -2639,6 +3133,48 @@ export default function CuponeraApp() {
                       </div>
                     )}
 
+                    {/* Foto de recuerdo opcional */}
+                    {coupon.memory_photo_url ? (
+                      <div className="relative rounded-xl overflow-hidden border border-slate-200">
+                        <img
+                          src={coupon.memory_photo_url}
+                          alt={`Recuerdo de ${coupon.title}`}
+                          className="w-full max-h-56 object-cover"
+                        />
+                        <label className="absolute bottom-2 right-2 inline-flex items-center gap-1 bg-black/70 hover:bg-black text-white text-[11px] font-bold px-2.5 py-1 rounded-lg cursor-pointer">
+                          <Camera className="w-3 h-3" />
+                          {uploadingPhotoForId === coupon.id ? 'Subiendo...' : 'Cambiar foto'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) handleUploadMemoryPhoto(coupon.id, file);
+                            }}
+                          />
+                        </label>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer">
+                          <Camera className="w-3.5 h-3.5 text-rose-600" />
+                          {uploadingPhotoForId === coupon.id
+                            ? 'Subiendo recuerdo...'
+                            : 'Agregar foto recuerdo'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) handleUploadMemoryPhoto(coupon.id, file);
+                            }}
+                          />
+                        </label>
+                      </div>
+                    )}
+
                     {/* Reacciones + Guardar para repetir */}
                     <div className="flex items-center justify-between gap-2 pt-1">
                       <div className="flex items-center gap-1">
@@ -2678,9 +3214,7 @@ export default function CuponeraApp() {
                           {redeemerProfile?.avatar_emoji || '✅'}
                         </span>
                         <span>
-                          {coupon.redeemed_by
-                            ? `Canjeado por ${redeemerName}`
-                            : 'Sin canjear'}
+                          {coupon.redeemed_by ? `Canjeado por ${redeemerName}` : 'Sin canjear'}
                           {scope === 'shared' ? ` · De ${creatorName}` : ''}
                         </span>
                       </div>
@@ -2725,6 +3259,26 @@ export default function CuponeraApp() {
             const isCreatedByMe = coupon.created_by === user.id;
             const creatorProfile = allRelatedProfiles.find((m) => m.id === coupon.created_by);
             const redeemerProfile = allRelatedProfiles.find((m) => m.id === coupon.redeemed_by);
+            const creatorLabel =
+              creatorProfile?.display_name || creatorProfile?.email || 'tu pareja';
+
+            // Si es raspadita recibida y todavía no fue raspada, mostrar tarjeta interactiva para raspar
+            if (
+              scope === 'shared' &&
+              !isCreatedByMe &&
+              coupon.is_scratch &&
+              !coupon.scratched_at
+            ) {
+              return (
+                <ScratchCouponCard
+                  key={coupon.id}
+                  coupon={coupon}
+                  authorLabel={`De ${creatorLabel}`}
+                  onReveal={handleRevealScratch}
+                />
+              );
+            }
+
             const canRedeem = scope === 'personal' ? true : !isCreatedByMe;
             const ownershipBadge =
               scope === 'shared' ? (isCreatedByMe ? 'Tuyo' : 'Para vos') : 'Personal';
@@ -2732,7 +3286,7 @@ export default function CuponeraApp() {
               scope === 'shared'
                 ? isCreatedByMe
                   ? 'Creado por vos'
-                  : `De ${creatorProfile?.display_name || creatorProfile?.email || 'un integrante'}`
+                  : `De ${creatorLabel}`
                 : undefined;
 
             const redeemedByLabel = coupon.redeemed_by
@@ -2745,21 +3299,21 @@ export default function CuponeraApp() {
 
             const maxUses = getMaxUses(coupon);
             const usesCount = getUsesCount(coupon);
-            const extraBadges: string[] = [];
-            if (maxUses > 1) {
-              extraBadges.push(`Usos: ${usesCount}/${maxUses}`);
-            }
-            if (coupon.expires_at) {
-              extraBadges.push(`Vence ${formatDateLabel(coupon.expires_at)}`);
-            }
+            const showPendingScratchBadge =
+              isCreatedByMe && coupon.is_scratch && !coupon.scratched_at;
 
             return (
               <div key={coupon.id} className="space-y-1.5">
-                {extraBadges.length > 0 && (
-                  <div className="flex items-center gap-2 px-1 text-[11px] font-bold text-slate-600">
+                {(maxUses > 1 || coupon.expires_at || showPendingScratchBadge) && (
+                  <div className="flex flex-wrap items-center gap-2 px-1 text-[11px] font-bold text-slate-600">
+                    {showPendingScratchBadge && (
+                      <span className="inline-flex items-center gap-1 bg-pink-50 text-pink-700 border border-pink-200 px-2 py-0.5 rounded-full">
+                        <Gift className="w-3 h-3" /> Sorpresa sin raspar aún
+                      </span>
+                    )}
                     {maxUses > 1 && (
                       <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
-                        <Flame className="w-3 h-3" /> {extraBadges[0]}
+                        <Flame className="w-3 h-3" /> Usos: {usesCount}/{maxUses}
                       </span>
                     )}
                     {coupon.expires_at && (
@@ -2852,6 +3406,121 @@ export default function CuponeraApp() {
           </div>
         )}
       </section>
+
+      {/* Modal de Fechas Especiales con Cupón Automático */}
+      {showSpecialDatesModal && activeCouple && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto shadow-xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
+                  <CalendarHeart className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900">Fechas especiales</h2>
+                  <p className="text-[11px] text-slate-500">
+                    Desbloquea un cupón sorpresa ese día
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSpecialDatesModal(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateSpecialDate} className="space-y-2.5 bg-slate-50 p-3 rounded-2xl border border-slate-200">
+              <p className="text-[11px] font-extrabold text-slate-700">Agendar nueva fecha</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={specialTitleInput}
+                  onChange={(e) => setSpecialTitleInput(e.target.value)}
+                  placeholder="Ej: Aniversario"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+                />
+                <input
+                  type="date"
+                  required
+                  value={specialDateInput}
+                  onChange={(e) => setSpecialDateInput(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+                />
+              </div>
+              <input
+                type="text"
+                required
+                value={specialCouponTitleInput}
+                onChange={(e) => setSpecialCouponTitleInput(e.target.value)}
+                placeholder="Título del cupón sorpresa (ej: Cena especial)"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={specialCouponDescInput}
+                  onChange={(e) => setSpecialCouponDescInput(e.target.value)}
+                  placeholder="Detalle opcional"
+                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+                />
+                <select
+                  value={specialCouponCatInput}
+                  onChange={(e) => setSpecialCouponCatInput(e.target.value as Category)}
+                  className="rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
+                >
+                  <option value="romance">Romance</option>
+                  <option value="comida">Comida</option>
+                  <option value="comodin">Comodín</option>
+                  <option value="picante">Picante</option>
+                  <option value="relax">Relax</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={savingSpecialDate}
+                className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs transition cursor-pointer"
+              >
+                {savingSpecialDate ? 'Guardando...' : 'Agendar fecha especial'}
+              </button>
+            </form>
+
+            <div className="space-y-2">
+              {scopedSpecialDates.length === 0 ? (
+                <p className="text-xs text-slate-500 text-center py-3">
+                  Todavía no hay fechas especiales agendadas en este espacio.
+                </p>
+              ) : (
+                scopedSpecialDates.map((sd) => (
+                  <div
+                    key={sd.id}
+                    className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 p-3 bg-white"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-slate-900 truncate">
+                        {sd.title} · <span className="text-rose-600">{sd.event_date}</span>
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        Regalo: {sd.coupon_title}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSpecialDate(sd.id)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {showDuel && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 overflow-hidden">
@@ -3486,6 +4155,28 @@ export default function CuponeraApp() {
                   </select>
                 </div>
               </div>
+
+              {scope === 'shared' && (
+                <label className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/50 px-3.5 py-2.5 cursor-pointer">
+                  <div className="flex items-center gap-2">
+                    <Gift className="w-4 h-4 text-rose-600 shrink-0" />
+                    <div>
+                      <p className="text-xs font-extrabold text-slate-900">
+                        Regalo sorpresa (raspar para descubrir)
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Tu pareja tendrá que raspar la tarjeta para ver qué dice
+                      </p>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={isScratchInput}
+                    onChange={(e) => setIsScratchInput(e.target.checked)}
+                    className="w-4 h-4 accent-rose-600"
+                  />
+                </label>
+              )}
 
               <button
                 type="submit"
