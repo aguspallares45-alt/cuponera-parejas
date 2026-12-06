@@ -27,6 +27,8 @@ import {
   Clock,
   Undo2,
   Dices,
+  Swords,
+  Coins,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
@@ -124,6 +126,12 @@ const CONFETTI_PIECES = [
   { left: '78%', delay: '140ms', duration: '2250ms', color: '#10b981', rot: '165deg' },
   { left: '86%', delay: '80ms', duration: '2400ms', color: '#f97316', rot: '-230deg' },
   { left: '94%', delay: '180ms', duration: '2100ms', color: '#ec4899', rot: '155deg' },
+];
+
+const CHALLENGE_PRESETS: { label: string; optA: string; optB: string }[] = [
+  { label: 'Comida', optA: 'Pizza', optB: 'Hamburguesas' },
+  { label: 'Plan noche', optA: 'Ver peli en casa', optB: 'Salir a tomar algo' },
+  { label: 'Actividad', optA: 'Paseo al aire libre', optB: 'Juegos / viciar' },
 ];
 
 const AVATAR_EMOJIS = ['❤️', '🐻', '🦊', '🐱', '🐶', '✨', '🔥', '🍕', '🌙', '👑'];
@@ -323,15 +331,26 @@ export default function CuponeraApp() {
   const [redeemingWinner, setRedeemingWinner] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
 
+  const [showDuel, setShowDuel] = useState(false);
+  const [duelOptionA, setDuelOptionA] = useState('');
+  const [duelOptionB, setDuelOptionB] = useState('');
+  const [isFlippingCoin, setIsFlippingCoin] = useState(false);
+  const [coinRotationY, setCoinRotationY] = useState(0);
+  const [coinAnimKey, setCoinAnimKey] = useState(0);
+  const [duelWinnerSide, setDuelWinnerSide] = useState<'A' | 'B' | null>(null);
+  const [duelError, setDuelError] = useState<string | null>(null);
+
   const loadedUserIdRef = useRef<string | null>(null);
   const loadingInFlightRef = useRef(false);
   const spinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const confettiTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const coinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
       if (confettiTimeoutRef.current) clearTimeout(confettiTimeoutRef.current);
+      if (coinTimeoutRef.current) clearTimeout(coinTimeoutRef.current);
     };
   }, []);
 
@@ -1396,6 +1415,50 @@ export default function CuponeraApp() {
     setShowRoulette(false);
   };
 
+  const openDuelModal = () => {
+    if (coinTimeoutRef.current) clearTimeout(coinTimeoutRef.current);
+    setIsFlippingCoin(false);
+    setDuelWinnerSide(null);
+    setDuelError(null);
+    setShowDuel(true);
+  };
+
+  const closeDuelModal = () => {
+    if (coinTimeoutRef.current) clearTimeout(coinTimeoutRef.current);
+    setIsFlippingCoin(false);
+    setShowDuel(false);
+  };
+
+  const handleFlipCoin = () => {
+    if (isFlippingCoin) return;
+    const cleanA = duelOptionA.trim();
+    const cleanB = duelOptionB.trim();
+    if (!cleanA || !cleanB) {
+      setDuelError('Escribí las dos opciones para tirar la moneda.');
+      return;
+    }
+
+    setDuelError(null);
+    setDuelWinnerSide(null);
+    setIsFlippingCoin(true);
+    setCoinAnimKey((k) => k + 1);
+
+    const winner: 'A' | 'B' = Math.random() < 0.5 ? 'A' : 'B';
+    const currentMod = ((coinRotationY % 360) + 360) % 360;
+    const targetMod = winner === 'A' ? 0 : 180;
+    const delta = (targetMod - currentMod + 360) % 360;
+    const fullSpins = 360 * 5;
+    const nextRot = coinRotationY + fullSpins + delta;
+
+    setCoinRotationY(nextRot);
+
+    if (coinTimeoutRef.current) clearTimeout(coinTimeoutRef.current);
+    coinTimeoutRef.current = setTimeout(() => {
+      setIsFlippingCoin(false);
+      setDuelWinnerSide(winner);
+    }, 1500);
+  };
+
   const handleSpinRoulette = () => {
     if (isSpinning || roulettePool.length === 0) return;
     if (confettiTimeoutRef.current) clearTimeout(confettiTimeoutRef.current);
@@ -1459,6 +1522,13 @@ export default function CuponeraApp() {
     ? folders.find((f) => f.id === rouletteWinner.folder_id)
     : null;
 
+  const winnerOptionText =
+    duelWinnerSide === 'A'
+      ? duelOptionA.trim()
+      : duelWinnerSide === 'B'
+      ? duelOptionB.trim()
+      : '';
+
   return (
     <main className="min-h-screen bg-slate-50 pb-24">
       <header className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-3">
@@ -1495,6 +1565,14 @@ export default function CuponeraApp() {
                 <Download className="w-3.5 h-3.5" /> App
               </button>
             )}
+            <button
+              type="button"
+              onClick={openDuelModal}
+              title="Desafío 1 a 1 con moneda"
+              className="flex items-center gap-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-2.5 py-2 rounded-xl transition cursor-pointer"
+            >
+              <Swords className="w-3.5 h-3.5" /> Desafío
+            </button>
             {!(scope === 'shared' && !activeCouple) && !isHistoryView && roulettePool.length > 0 && (
               <button
                 type="button"
@@ -2238,6 +2316,186 @@ export default function CuponeraApp() {
           </div>
         )}
       </section>
+
+      {showDuel && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 overflow-hidden">
+          <style>{`
+            @keyframes cuponeraCoinHop {
+              0% {
+                transform: translateY(0px) scale(1);
+              }
+              45% {
+                transform: translateY(-34px) scale(1.08);
+              }
+              100% {
+                transform: translateY(0px) scale(1);
+              }
+            }
+          `}</style>
+
+          <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                  <Swords className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900">Desafío 1 a 1</h2>
+                  <p className="text-[11px] text-slate-500">
+                    Dos opciones frente a frente, decide la moneda
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeDuelModal}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {CHALLENGE_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  disabled={isFlippingCoin}
+                  onClick={() => {
+                    setDuelOptionA(preset.optA);
+                    setDuelOptionB(preset.optB);
+                    setDuelWinnerSide(null);
+                    setDuelError(null);
+                  }}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition cursor-pointer"
+                >
+                  {preset.label}: {preset.optA} vs {preset.optB}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-extrabold text-rose-600 mb-1">
+                  Opción 1 (Cara)
+                </label>
+                <input
+                  type="text"
+                  disabled={isFlippingCoin}
+                  value={duelOptionA}
+                  onChange={(e) => {
+                    setDuelOptionA(e.target.value);
+                    setDuelWinnerSide(null);
+                  }}
+                  placeholder="Ej: Pizza"
+                  className="w-full rounded-xl border border-rose-200 bg-rose-50/40 px-3 py-2 text-xs font-semibold text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-extrabold text-indigo-600 mb-1">
+                  Opción 2 (Ceca)
+                </label>
+                <input
+                  type="text"
+                  disabled={isFlippingCoin}
+                  value={duelOptionB}
+                  onChange={(e) => {
+                    setDuelOptionB(e.target.value);
+                    setDuelWinnerSide(null);
+                  }}
+                  placeholder="Ej: Hamburguesas"
+                  className="w-full rounded-xl border border-indigo-200 bg-indigo-50/40 px-3 py-2 text-xs font-semibold text-slate-900"
+                />
+              </div>
+            </div>
+
+            {duelError && <p className="text-xs font-bold text-red-600">{duelError}</p>}
+
+            <div className="flex flex-col items-center justify-center py-2">
+              <div
+                key={coinAnimKey}
+                style={{
+                  animation: isFlippingCoin
+                    ? 'cuponeraCoinHop 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards'
+                    : 'none',
+                }}
+              >
+                <div
+                  className="relative w-32 h-32"
+                  style={{
+                    perspective: '900px',
+                  }}
+                >
+                  <div
+                    className="w-full h-full relative"
+                    style={{
+                      transformStyle: 'preserve-3d',
+                      transform: `rotateY(${coinRotationY}deg)`,
+                      transition: isFlippingCoin
+                        ? 'transform 1.5s cubic-bezier(0.2, 0.85, 0.25, 1)'
+                        : 'none',
+                    }}
+                  >
+                    <div
+                      style={{ backfaceVisibility: 'hidden' }}
+                      className="absolute inset-0 rounded-full bg-gradient-to-br from-rose-500 to-rose-700 border-4 border-amber-300 shadow-lg flex flex-col items-center justify-center p-3 text-center text-white"
+                    >
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-200">
+                        Opción 1
+                      </span>
+                      <span className="text-xs font-extrabold leading-tight line-clamp-2 mt-0.5">
+                        {duelOptionA.trim() || 'A'}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        backfaceVisibility: 'hidden',
+                        transform: 'rotateY(180deg)',
+                      }}
+                      className="absolute inset-0 rounded-full bg-gradient-to-br from-indigo-500 to-indigo-700 border-4 border-amber-300 shadow-lg flex flex-col items-center justify-center p-3 text-center text-white"
+                    >
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-200">
+                        Opción 2
+                      </span>
+                      <span className="text-xs font-extrabold leading-tight line-clamp-2 mt-0.5">
+                        {duelOptionB.trim() || 'B'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {duelWinnerSide && winnerOptionText ? (
+              <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 space-y-2.5 text-center">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                  ¡Ganó el desafío! ({duelWinnerSide === 'A' ? 'Opción 1' : 'Opción 2'})
+                </p>
+                <h3 className="text-base font-extrabold text-slate-900">{winnerOptionText}</h3>
+                <button
+                  type="button"
+                  onClick={handleFlipCoin}
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 rounded-xl text-xs transition cursor-pointer"
+                >
+                  Lanzar de nuevo
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isFlippingCoin}
+                onClick={handleFlipCoin}
+                className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-extrabold py-3 rounded-xl text-sm transition cursor-pointer"
+              >
+                <Coins className="w-4 h-4" />
+                {isFlippingCoin ? 'Lanzando moneda...' : '¡Lanzar moneda!'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {showRoulette && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 overflow-hidden">
