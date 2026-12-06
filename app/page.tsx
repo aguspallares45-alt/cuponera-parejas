@@ -105,7 +105,7 @@ interface SpecialDateItem {
   couple_id: string;
   created_by: string;
   title: string;
-  event_date: string; // YYYY-MM-DD
+  event_date: string;
   coupon_title: string;
   coupon_description?: string | null;
   coupon_category: Category;
@@ -226,10 +226,9 @@ function getUsesCount(coupon: CouponItem): number {
   return Math.max(0, coupon.uses_count ?? (coupon.status === 'redeemed' ? 1 : 0));
 }
 
-// Lunes 00:00 de la semana de una fecha dada para calcular rachas semanales consecutivas
 function getWeekStartTimestamp(date: Date): number {
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const day = d.getDay(); // 0 domingo, 1 lunes...
+  const day = d.getDay();
   const diff = day === 0 ? -6 : 1 - day;
   d.setDate(d.getDate() + diff);
   d.setHours(0, 0, 0, 0);
@@ -346,7 +345,6 @@ function ScratchCouponCard({
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Puntos decorativos tipo raspadita
     ctx.fillStyle = 'rgba(255,255,255,0.22)';
     for (let x = 14; x < w; x += 22) {
       for (let y = 14; y < h; y += 22) {
@@ -361,7 +359,7 @@ function ScratchCouponCard({
     ctx.textAlign = 'center';
     ctx.fillText('🎁 ¡Cupón sorpresa!', w / 2, h / 2 - 6);
     ctx.font = '600 11px system-ui, -apple-system, sans-serif';
-    ctx.fillText('Raspá acá con el dedo para descubrirlo', w / 2, h / 2 + 14);
+    ctx.fillText('Raspá acá con el dedo o mouse para descubrirlo', w / 2, h / 2 + 14);
   }, [coupon.id]);
 
   const checkClearProgress = () => {
@@ -402,7 +400,7 @@ function ScratchCouponCard({
   };
 
   return (
-    <div className="relative rounded-2xl border-2 border-rose-300 bg-white p-4 shadow-xs overflow-hidden">
+    <div className="relative rounded-2xl border-2 border-rose-300 bg-white p-4 shadow-xs overflow-hidden min-h-[126px]">
       <div className="space-y-1.5 pr-2">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-700">
@@ -576,17 +574,12 @@ export default function CuponeraApp() {
   const [copiedCode, setCopiedCode] = useState(false);
   const [clearingHistory, setClearingHistory] = useState(false);
 
-  // Sonido opcional (con mute)
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
-  // Estadísticas colapsables
   const [showStats, setShowStats] = useState<boolean>(false);
-
-  // Subida de foto recuerdo en historial
   const [uploadingPhotoForId, setUploadingPhotoForId] = useState<string | null>(null);
 
-  // Modal de fechas especiales
   const [showSpecialDatesModal, setShowSpecialDatesModal] = useState(false);
   const [specialTitleInput, setSpecialTitleInput] = useState('');
   const [specialDateInput, setSpecialDateInput] = useState('');
@@ -614,7 +607,6 @@ export default function CuponeraApp() {
   const [editingFolder, setEditingFolder] = useState<FolderItem | null>(null);
   const [folderNameInput, setFolderNameInput] = useState('');
 
-  // Crear / Editar cupón
   const [showCreate, setShowCreate] = useState(false);
   const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -633,7 +625,6 @@ export default function CuponeraApp() {
   const [redeemingWinner, setRedeemingWinner] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
 
-  // Desafío 1 a 1 con apuesta + crear cupón al ganar
   const [showDuel, setShowDuel] = useState(false);
   const [duelOptionA, setDuelOptionA] = useState('');
   const [duelOptionB, setDuelOptionB] = useState('');
@@ -975,7 +966,6 @@ export default function CuponeraApp() {
     []
   );
 
-  // Desbloqueo automático de cupones de fechas especiales cuando llega el día/mes
   useEffect(() => {
     if (!user || !activeCoupleId || specialDates.length === 0) return;
 
@@ -1123,6 +1113,58 @@ export default function CuponeraApp() {
     }, 2500);
     return () => clearTimeout(timer);
   }, [user, scope, activeCoupleId, coupons.length, markCoupleSeen]);
+
+  const scopedCoupons = coupons.filter((c) =>
+    scope === 'personal' ? c.scope === 'personal' : c.scope === 'shared' && c.couple_id === activeCoupleId
+  );
+
+  const stats = useMemo(() => {
+    const currentUserId = user?.id ?? '';
+    const redeemedList = scopedCoupons
+      .filter((c) => c.status === 'redeemed')
+      .sort((a, b) => {
+        const ta = a.redeemed_at ? new Date(a.redeemed_at).getTime() : 0;
+        const tb = b.redeemed_at ? new Date(b.redeemed_at).getTime() : 0;
+        return tb - ta;
+      });
+
+    const catCounts: Record<Category, number> = {
+      romance: 0,
+      comida: 0,
+      comodin: 0,
+      picante: 0,
+      relax: 0,
+    };
+
+    for (const c of redeemedList) {
+      catCounts[c.category] = (catCounts[c.category] || 0) + 1;
+    }
+
+    let topCategory: Category | null = null;
+    let maxCatCount = 0;
+    (Object.keys(catCounts) as Category[]).forEach((k) => {
+      if (catCounts[k] > maxCatCount) {
+        maxCatCount = catCounts[k];
+        topCategory = k;
+      }
+    });
+
+    const createdByMe = scopedCoupons.filter((c) => c.created_by === currentUserId).length;
+    const createdByPartner = scopedCoupons.filter((c) => c.created_by !== currentUserId).length;
+    const lastPlan = redeemedList[0] || null;
+    const weeklyStreak = computeWeeklyStreak(redeemedList);
+
+    return {
+      totalCoupons: scopedCoupons.length,
+      redeemedCount: redeemedList.length,
+      createdByMe,
+      createdByPartner,
+      weeklyStreak,
+      topCategoryLabel: topCategory ? getCategoryMeta(topCategory).label : 'Sin datos aún',
+      lastPlanTitle: lastPlan ? lastPlan.title : 'Ninguno todavía',
+      lastPlanDate: lastPlan?.redeemed_at ? formatDateLabel(lastPlan.redeemed_at) : null,
+    };
+  }, [scopedCoupons, user?.id]);
 
   const activeCouple = couples.find((c) => c.id === activeCoupleId) || null;
   const activeSpaceMemberIds = activeCoupleId
@@ -1685,7 +1727,13 @@ export default function CuponeraApp() {
 
   const handleCreateSpecialDate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !activeCoupleId || !specialTitleInput.trim() || !specialDateInput || !specialCouponTitleInput.trim()) {
+    if (
+      !user ||
+      !activeCoupleId ||
+      !specialTitleInput.trim() ||
+      !specialDateInput ||
+      !specialCouponTitleInput.trim()
+    ) {
       return;
     }
 
@@ -1999,13 +2047,13 @@ export default function CuponeraApp() {
   if (!user) {
     return (
       <main className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
-        <div className="w-full max-w-sm bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-5">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-5">
           <div className="text-center space-y-1">
             <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-2">
               <Heart className="w-6 h-6 fill-rose-600" />
             </div>
-            <h1 className="text-xl font-extrabold text-slate-900">Cuponera de Parejas</h1>
-            <p className="text-xs text-slate-500">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">Cuponera de Parejas</h1>
+            <p className="text-xs sm:text-sm text-slate-500">
               Iniciá sesión para entrar a tu perfil y tus espacios compartidos
             </p>
           </div>
@@ -2014,7 +2062,7 @@ export default function CuponeraApp() {
             <button
               type="button"
               onClick={() => setAuthMode('login')}
-              className={`py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
+              className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
                 authMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
               }`}
             >
@@ -2023,7 +2071,7 @@ export default function CuponeraApp() {
             <button
               type="button"
               onClick={() => setAuthMode('register')}
-              className={`py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
+              className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
                 authMode === 'register' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
               }`}
             >
@@ -2094,10 +2142,6 @@ export default function CuponeraApp() {
     scope === 'personal' ? f.scope === 'personal' : f.scope === 'shared' && f.couple_id === activeCoupleId
   );
 
-  const scopedCoupons = coupons.filter((c) =>
-    scope === 'personal' ? c.scope === 'personal' : c.scope === 'shared' && c.couple_id === activeCoupleId
-  );
-
   const scopedSpecialDates = specialDates.filter((d) => d.couple_id === activeCoupleId);
 
   const activeScopedCoupons = scopedCoupons.filter(
@@ -2108,7 +2152,6 @@ export default function CuponeraApp() {
   );
 
   const isHistoryView = ownershipFilter === 'HISTORY';
-
   const basePool = isHistoryView ? historyScopedCoupons : activeScopedCoupons;
 
   const ownershipFilteredCoupons = basePool.filter((c) => {
@@ -2145,54 +2188,6 @@ export default function CuponeraApp() {
       return 0;
     });
 
-  // Estadísticas y racha semanal
-  const stats = useMemo(() => {
-    const redeemedList = scopedCoupons
-      .filter((c) => c.status === 'redeemed')
-      .sort((a, b) => {
-        const ta = a.redeemed_at ? new Date(a.redeemed_at).getTime() : 0;
-        const tb = b.redeemed_at ? new Date(b.redeemed_at).getTime() : 0;
-        return tb - ta;
-      });
-
-    const catCounts: Record<Category, number> = {
-      romance: 0,
-      comida: 0,
-      comodin: 0,
-      picante: 0,
-      relax: 0,
-    };
-
-    for (const c of redeemedList) {
-      catCounts[c.category] = (catCounts[c.category] || 0) + 1;
-    }
-
-    let topCategory: Category | null = null;
-    let maxCatCount = 0;
-    (Object.keys(catCounts) as Category[]).forEach((k) => {
-      if (catCounts[k] > maxCatCount) {
-        maxCatCount = catCounts[k];
-        topCategory = k;
-      }
-    });
-
-    const createdByMe = scopedCoupons.filter((c) => c.created_by === user.id).length;
-    const createdByPartner = scopedCoupons.filter((c) => c.created_by !== user.id).length;
-    const lastPlan = redeemedList[0] || null;
-    const weeklyStreak = computeWeeklyStreak(redeemedList);
-
-    return {
-      totalCoupons: scopedCoupons.length,
-      redeemedCount: redeemedList.length,
-      createdByMe,
-      createdByPartner,
-      weeklyStreak,
-      topCategoryLabel: topCategory ? getCategoryMeta(topCategory).label : 'Sin datos aún',
-      lastPlanTitle: lastPlan ? lastPlan.title : 'Ninguno todavía',
-      lastPlanDate: lastPlan?.redeemed_at ? formatDateLabel(lastPlan.redeemed_at) : null,
-    };
-  }, [scopedCoupons, user.id]);
-
   const handleClearHistory = async () => {
     if (!user || visibleCoupons.length === 0) return;
 
@@ -2220,7 +2215,6 @@ export default function CuponeraApp() {
     setClearingHistory(false);
   };
 
-  // En la ruleta entran solo los cupones que no estén ocultos por raspadita sin abrir
   const roulettePool = !isHistoryView
     ? visibleCoupons.filter((c) => !(c.is_scratch && !c.scratched_at && c.created_by !== user.id))
     : [];
@@ -2386,17 +2380,19 @@ export default function CuponeraApp() {
       ? duelOptionB.trim()
       : '';
 
+  const hasActiveSpace = !(scope === 'shared' && !activeCouple);
+
   return (
-    <main className="min-h-screen bg-slate-50 pb-24">
-      <header className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-3">
-        <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className={`w-8 h-8 shrink-0 rounded-xl flex items-center justify-center text-sm ${myAvatar.bg}`}>
+    <main className="min-h-screen bg-slate-50 pb-24 lg:pb-12">
+      <header className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 lg:px-8 py-3">
+        <div className="max-w-lg lg:max-w-6xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className={`w-9 h-9 shrink-0 rounded-xl flex items-center justify-center text-base ${myAvatar.bg}`}>
               {profile?.avatar_emoji || '❤️'}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <h1 className="text-sm font-extrabold text-slate-900 leading-tight truncate">
+                <h1 className="text-sm lg:text-base font-extrabold text-slate-900 leading-tight truncate">
                   {scope === 'shared'
                     ? activeCouple?.name || 'Nuestra Pareja'
                     : `Perfil de ${resolvedDisplayName}`}
@@ -2411,7 +2407,7 @@ export default function CuponeraApp() {
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-500 truncate">
+              <p className="text-[11px] lg:text-xs text-slate-500 truncate">
                 {dataLoading && coupons.length === 0
                   ? 'Sincronizando cupones...'
                   : scope === 'shared'
@@ -2423,7 +2419,7 @@ export default function CuponeraApp() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
             <button
               type="button"
               onClick={toggleSound}
@@ -2449,24 +2445,24 @@ export default function CuponeraApp() {
               type="button"
               onClick={openDuelModal}
               title="Desafío 1 a 1 con moneda"
-              className="flex items-center gap-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-2.5 py-2 rounded-xl transition cursor-pointer"
+              className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-2.5 lg:px-3.5 py-2 rounded-xl transition cursor-pointer"
             >
               <Swords className="w-3.5 h-3.5" /> Desafío
             </button>
-            {!(scope === 'shared' && !activeCouple) && !isHistoryView && roulettePool.length > 0 && (
+            {hasActiveSpace && !isHistoryView && roulettePool.length > 0 && (
               <button
                 type="button"
                 onClick={openRouletteModal}
                 title="Sortear un cupón disponible"
-                className="flex items-center gap-1 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold px-2.5 py-2 rounded-xl transition cursor-pointer"
+                className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold px-2.5 lg:px-3.5 py-2 rounded-xl transition cursor-pointer"
               >
                 <Dices className="w-3.5 h-3.5" /> Ruleta
               </button>
             )}
-            {!(scope === 'shared' && !activeCouple) && (
+            {hasActiveSpace && (
               <button
                 onClick={() => openCreateModal()}
-                className="flex items-center gap-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer"
+                className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 lg:px-4 py-2 rounded-xl transition cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" /> {scope === 'shared' ? 'Regalar' : 'Nuevo'}
               </button>
@@ -2481,936 +2477,1217 @@ export default function CuponeraApp() {
           </div>
         </div>
 
-        <div className="max-w-lg mx-auto grid grid-cols-2 gap-2 mt-3 bg-rose-50/70 border border-rose-100 p-1 rounded-xl">
-          <button
-            onClick={() => {
-              setScope('shared');
-              setSelectedFolderId('ALL');
-              setOwnershipFilter('ALL');
-            }}
-            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              scope === 'shared' ? 'bg-rose-600 text-white shadow-sm' : 'text-rose-900/70 hover:text-rose-900'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>Nuestra Pareja</span>
-            {totalUnreadShared > 0 && (
-              <span
-                className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
-                  scope === 'shared' ? 'bg-white text-rose-600' : 'bg-rose-600 text-white'
-                }`}
-              >
-                {totalUnreadShared}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => {
-              setScope('personal');
-              setSelectedFolderId('ALL');
-              setOwnershipFilter('ALL');
-            }}
-            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              scope === 'personal' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <UserIcon className="w-3.5 h-3.5" /> Mi Perfil
-          </button>
-        </div>
+        <div className="lg:hidden">
+          <div className="max-w-lg mx-auto grid grid-cols-2 gap-2 mt-3 bg-rose-50/70 border border-rose-100 p-1 rounded-xl">
+            <button
+              onClick={() => {
+                setScope('shared');
+                setSelectedFolderId('ALL');
+                setOwnershipFilter('ALL');
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                scope === 'shared' ? 'bg-rose-600 text-white shadow-sm' : 'text-rose-900/70 hover:text-rose-900'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Nuestra Pareja</span>
+              {totalUnreadShared > 0 && (
+                <span
+                  className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                    scope === 'shared' ? 'bg-white text-rose-600' : 'bg-rose-600 text-white'
+                  }`}
+                >
+                  {totalUnreadShared}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => {
+                setScope('personal');
+                setSelectedFolderId('ALL');
+                setOwnershipFilter('ALL');
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                scope === 'personal' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <UserIcon className="w-3.5 h-3.5" /> Mi Perfil
+            </button>
+          </div>
 
-        {!(scope === 'shared' && !activeCouple) && (
-          <>
-            <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 bg-slate-100 p-1.5 rounded-xl overflow-x-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
-              {scope === 'shared' ? (
-                <>
+          {hasActiveSpace && (
+            <>
+              <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 bg-slate-100 p-1.5 rounded-xl overflow-x-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
+                {scope === 'shared' ? (
+                  <>
+                    <button
+                      onClick={() => setOwnershipFilter('ALL')}
+                      className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                        ownershipFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                      }`}
+                    >
+                      Todos ({activeScopedCoupons.length})
+                    </button>
+                    <button
+                      onClick={() => setOwnershipFilter('FOR_ME')}
+                      className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                        ownershipFilter === 'FOR_ME' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
+                      }`}
+                    >
+                      Para vos ({activeScopedCoupons.filter((c) => c.created_by !== user.id).length})
+                    </button>
+                    <button
+                      onClick={() => setOwnershipFilter('MINE')}
+                      className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                        ownershipFilter === 'MINE' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500'
+                      }`}
+                    >
+                      Tuyos ({activeScopedCoupons.filter((c) => c.created_by === user.id).length})
+                    </button>
+                  </>
+                ) : (
                   <button
                     onClick={() => setOwnershipFilter('ALL')}
                     className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
                       ownershipFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
                     }`}
                   >
-                    Todos ({activeScopedCoupons.length})
+                    Disponibles ({activeScopedCoupons.length})
                   </button>
-                  <button
-                    onClick={() => setOwnershipFilter('FOR_ME')}
-                    className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
-                      ownershipFilter === 'FOR_ME' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
-                    }`}
-                  >
-                    Para vos ({activeScopedCoupons.filter((c) => c.created_by !== user.id).length})
-                  </button>
-                  <button
-                    onClick={() => setOwnershipFilter('MINE')}
-                    className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
-                      ownershipFilter === 'MINE' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500'
-                    }`}
-                  >
-                    Tuyos ({activeScopedCoupons.filter((c) => c.created_by === user.id).length})
-                  </button>
-                </>
-              ) : (
+                )}
+
                 <button
-                  onClick={() => setOwnershipFilter('ALL')}
-                  className={`flex-1 shrink-0 py-1.5 px-2.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
-                    ownershipFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                  onClick={() => setOwnershipFilter('HISTORY')}
+                  className={`flex-1 shrink-0 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                    ownershipFilter === 'HISTORY'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Disponibles ({activeScopedCoupons.length})
+                  <History className="w-3 h-3 shrink-0" />
+                  <span>Historial ({historyScopedCoupons.length})</span>
                 </button>
-              )}
+              </div>
 
-              <button
-                onClick={() => setOwnershipFilter('HISTORY')}
-                className={`flex-1 shrink-0 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-[11px] font-bold rounded-lg transition cursor-pointer ${
-                  ownershipFilter === 'HISTORY'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <History className="w-3 h-3 shrink-0" />
-                <span>Historial ({historyScopedCoupons.length})</span>
-              </button>
-            </div>
-
-            <div className="max-w-lg mx-auto flex items-center gap-2 mt-2 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
-              <button
-                onClick={() => setSelectedFolderId('ALL')}
-                className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
-                  selectedFolderId === 'ALL'
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-600 border-slate-200'
-                }`}
-              >
-                Todas ({ownershipFilteredCoupons.length})
-              </button>
-
-              {scopedFolders.map((folder) => {
-                const count = ownershipFilteredCoupons.filter((c) => c.folder_id === folder.id).length;
-                const isSelected = selectedFolderId === folder.id;
-                return (
-                  <div
-                    key={folder.id}
-                    className={`shrink-0 inline-flex items-center rounded-full border text-xs font-bold transition ${
-                      isSelected
-                        ? 'bg-rose-600 text-white border-rose-600'
-                        : 'bg-white text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    <button
-                      onClick={() => setSelectedFolderId(folder.id)}
-                      className="inline-flex items-center gap-1 pl-3 pr-1.5 py-1 cursor-pointer"
-                    >
-                      <Folder className="w-3 h-3" /> {folder.name} ({count})
-                    </button>
-                    <button
-                      onClick={() => openEditFolderModal(folder)}
-                      title="Renombrar carpeta"
-                      className={`p-1 cursor-pointer ${
-                        isSelected ? 'text-rose-100 hover:text-white' : 'text-slate-400 hover:text-slate-800'
-                      }`}
-                    >
-                      <Pencil className="w-2.5 h-2.5" />
-                    </button>
-                    <button
-                      onClick={() => handleDeleteFolder(folder.id)}
-                      title="Eliminar carpeta"
-                      className={`pr-2 pl-0.5 py-1 rounded-r-full cursor-pointer ${
-                        isSelected ? 'text-rose-200 hover:text-white' : 'text-slate-400 hover:text-red-600'
-                      }`}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                );
-              })}
-
-              <button
-                onClick={openNewFolderModal}
-                className="shrink-0 inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold border border-dashed border-slate-300 text-slate-600 hover:border-rose-400 hover:text-rose-600 bg-slate-50 cursor-pointer"
-              >
-                <FolderPlus className="w-3.5 h-3.5" /> Nueva carpeta
-              </button>
-            </div>
-
-            <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
-              <button
-                onClick={() => setCategoryFilter('ALL')}
-                className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                  categoryFilter === 'ALL'
-                    ? 'bg-slate-800 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                Todas las categorías
-              </button>
-              {CATEGORY_OPTIONS.map((cat) => (
+              <div className="max-w-lg mx-auto flex items-center gap-2 mt-2 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
                 <button
-                  key={cat.value}
-                  onClick={() => setCategoryFilter(cat.value)}
+                  onClick={() => setSelectedFolderId('ALL')}
+                  className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
+                    selectedFolderId === 'ALL'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200'
+                  }`}
+                >
+                  Todas ({ownershipFilteredCoupons.length})
+                </button>
+
+                {scopedFolders.map((folder) => {
+                  const count = ownershipFilteredCoupons.filter((c) => c.folder_id === folder.id).length;
+                  const isSelected = selectedFolderId === folder.id;
+                  return (
+                    <div
+                      key={folder.id}
+                      className={`shrink-0 inline-flex items-center rounded-full border text-xs font-bold transition ${
+                        isSelected
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-white text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      <button
+                        onClick={() => setSelectedFolderId(folder.id)}
+                        className="inline-flex items-center gap-1 pl-3 pr-1.5 py-1 cursor-pointer"
+                      >
+                        <Folder className="w-3 h-3" /> {folder.name} ({count})
+                      </button>
+                      <button
+                        onClick={() => openEditFolderModal(folder)}
+                        title="Renombrar carpeta"
+                        className={`p-1 cursor-pointer ${
+                          isSelected ? 'text-rose-100 hover:text-white' : 'text-slate-400 hover:text-slate-800'
+                        }`}
+                      >
+                        <Pencil className="w-2.5 h-2.5" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteFolder(folder.id)}
+                        title="Eliminar carpeta"
+                        className={`pr-2 pl-0.5 py-1 rounded-r-full cursor-pointer ${
+                          isSelected ? 'text-rose-200 hover:text-white' : 'text-slate-400 hover:text-red-600'
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+                <button
+                  onClick={openNewFolderModal}
+                  className="shrink-0 inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold border border-dashed border-slate-300 text-slate-600 hover:border-rose-400 hover:text-rose-600 bg-slate-50 cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" /> Nueva carpeta
+                </button>
+              </div>
+
+              <div className="max-w-lg mx-auto flex items-center gap-1.5 mt-2 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
+                <button
+                  onClick={() => setCategoryFilter('ALL')}
                   className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                    categoryFilter === cat.value
-                      ? 'bg-rose-600 text-white'
+                    categoryFilter === 'ALL'
+                      ? 'bg-slate-800 text-white'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
-                  {cat.label}
+                  Todas las categorías
                 </button>
-              ))}
-            </div>
+                {CATEGORY_OPTIONS.map((cat) => (
+                  <button
+                    key={cat.value}
+                    onClick={() => setCategoryFilter(cat.value)}
+                    className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      categoryFilter === cat.value
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
 
-            <div className="max-w-lg mx-auto mt-2 relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={
-                  isHistoryView
-                    ? 'Buscar en el historial por título, detalle o nota...'
-                    : 'Buscar cupón por título o detalle...'
-                }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-8 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-rose-300"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="text-slate-400 hover:text-slate-700 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </>
-        )}
+              <div className="max-w-lg mx-auto mt-2 relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    isHistoryView
+                      ? 'Buscar en el historial por título, detalle o nota...'
+                      : 'Buscar cupón por título o detalle...'
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-8 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-rose-300"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="text-slate-400 hover:text-slate-700 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </header>
 
-      <section className="max-w-lg mx-auto p-4 space-y-4">
-        {toast && (
-          <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs font-semibold text-emerald-800 flex items-center justify-between gap-2">
-            <span className="min-w-0">{toast}</span>
-            <div className="flex items-center gap-2 shrink-0">
-              {undoRedeem && (
-                <button
-                  type="button"
-                  disabled={undoing}
-                  onClick={handleUndoRedeem}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold transition cursor-pointer"
-                >
-                  <Undo2 className="w-3 h-3" />
-                  {undoing ? 'Deshaciendo...' : 'Deshacer'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setToast(null);
-                  setUndoRedeem(null);
-                }}
-                className="text-emerald-700 underline cursor-pointer"
-              >
-                Cerrar
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Estadísticas + Racha Semanal */}
-        {!(scope === 'shared' && !activeCouple) && (
-          <div className="rounded-2xl bg-white border border-slate-200 p-3.5">
+      <div className="max-w-lg lg:max-w-6xl mx-auto p-4 lg:px-8 lg:py-6 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+        <aside className="lg:col-span-4 lg:sticky lg:top-20 space-y-4">
+          <div className="hidden lg:grid grid-cols-2 gap-2 bg-white border border-slate-200 p-1.5 rounded-2xl shadow-2xs">
             <button
-              type="button"
-              onClick={() => setShowStats((prev) => !prev)}
-              className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+              onClick={() => {
+                setScope('shared');
+                setSelectedFolderId('ALL');
+                setOwnershipFilter('ALL');
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                scope === 'shared'
+                  ? 'bg-rose-600 text-white shadow-sm'
+                  : 'text-rose-900/70 hover:bg-rose-50/70 hover:text-rose-900'
+              }`}
             >
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
-                  <BarChart3 className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-xs font-extrabold text-slate-900">
-                    Estadísticas · {stats.redeemedCount} canjeados de {stats.totalCoupons}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    Racha: {stats.weeklyStreak}{' '}
-                    {stats.weeklyStreak === 1 ? 'semana seguida' : 'semanas seguidas'} · Top:{' '}
-                    {stats.topCategoryLabel}
-                  </p>
-                </div>
-              </div>
-              <span className="text-slate-500">
-                {showStats ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-              </span>
-            </button>
-
-            {showStats && (
-              <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded-xl bg-amber-50/70 border border-amber-100 p-2.5">
-                  <p className="text-[10px] font-bold uppercase text-amber-700">Racha semanal</p>
-                  <p className="text-sm font-extrabold text-slate-900 mt-0.5 flex items-center gap-1">
-                    <Flame className="w-3.5 h-3.5 text-amber-600 fill-amber-500" />
-                    {stats.weeklyStreak} {stats.weeklyStreak === 1 ? 'semana' : 'semanas'}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-slate-50 p-2.5">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Creados por vos</p>
-                  <p className="text-sm font-extrabold text-slate-900 mt-0.5">{stats.createdByMe}</p>
-                </div>
-                {scope === 'shared' ? (
-                  <div className="rounded-xl bg-slate-50 p-2.5">
-                    <p className="text-[10px] font-bold uppercase text-slate-400">De tu pareja / grupo</p>
-                    <p className="text-sm font-extrabold text-slate-900 mt-0.5">
-                      {stats.createdByPartner}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="rounded-xl bg-slate-50 p-2.5">
-                    <p className="text-[10px] font-bold uppercase text-slate-400">Canjeados</p>
-                    <p className="text-sm font-extrabold text-slate-900 mt-0.5">
-                      {stats.redeemedCount}
-                    </p>
-                  </div>
-                )}
-                <div className="rounded-xl bg-slate-50 p-2.5">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Categoría favorita</p>
-                  <p className="text-sm font-extrabold text-slate-900 mt-0.5">
-                    {stats.topCategoryLabel}
-                  </p>
-                </div>
-                <div className="col-span-2 rounded-xl bg-rose-50/60 border border-rose-100 p-2.5">
-                  <p className="text-[10px] font-bold uppercase text-rose-600">Último plan canjeado</p>
-                  <p className="text-xs font-extrabold text-slate-900 mt-0.5 truncate">
-                    {stats.lastPlanTitle}
-                    {stats.lastPlanDate ? ` · ${stats.lastPlanDate}` : ''}
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {scope === 'personal' && (
-          <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className={`w-10 h-10 shrink-0 rounded-2xl flex items-center justify-center text-lg ${myAvatar.bg}`}>
-                  {profile?.avatar_emoji || '❤️'}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-extrabold text-slate-900 truncate">{resolvedDisplayName}</p>
-                  <p className="text-[11px] text-slate-500 truncate">{user.email}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingProfile((prev) => !prev)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 transition cursor-pointer"
-              >
-                <Pencil className="w-3 h-3" /> {editingProfile ? 'Cancelar' : 'Editar perfil'}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                disabled={pushLoading}
-                onClick={handleEnablePush}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                  pushEnabled
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
-                }`}
-              >
-                <Bell className="w-3.5 h-3.5" />
-                {pushLoading
-                  ? 'Activando...'
-                  : pushEnabled
-                  ? 'Notificaciones Push activas'
-                  : 'Activar notificaciones Push'}
-              </button>
-
-              {deferredInstallPrompt && (
-                <button
-                  type="button"
-                  onClick={handleInstallPwa}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer"
+              <Users className="w-4 h-4" />
+              <span>Nuestra Pareja</span>
+              {totalUnreadShared > 0 && (
+                <span
+                  className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                    scope === 'shared' ? 'bg-white text-rose-600' : 'bg-rose-600 text-white'
+                  }`}
                 >
-                  <Download className="w-3.5 h-3.5" /> Instalar como App
-                </button>
-              )}
-            </div>
-
-            {editingProfile && (
-              <form onSubmit={handleSaveProfile} className="pt-2 border-t border-slate-100 space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Nombre visible</label>
-                  <input
-                    type="text"
-                    required
-                    value={profileNameInput}
-                    onChange={(e) => setProfileNameInput(e.target.value)}
-                    placeholder="Tu nombre o apodo"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Ícono / Avatar</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {AVATAR_EMOJIS.map((em) => (
-                      <button
-                        key={em}
-                        type="button"
-                        onClick={() => setProfileEmojiInput(em)}
-                        className={`w-8 h-8 rounded-xl text-base flex items-center justify-center border transition cursor-pointer ${
-                          profileEmojiInput === em
-                            ? 'border-rose-600 bg-rose-50 scale-105'
-                            : 'border-slate-200 bg-white'
-                        }`}
-                      >
-                        {em}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Color de perfil</label>
-                  <div className="flex items-center gap-2">
-                    {AVATAR_COLORS.map((col) => (
-                      <button
-                        key={col.id}
-                        type="button"
-                        onClick={() => setProfileColorInput(col.id)}
-                        className={`w-7 h-7 rounded-full ${col.bg} transition cursor-pointer ${
-                          profileColorInput === col.id ? `ring-2 ${col.ring} scale-110` : ''
-                        }`}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={savingProfile}
-                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 rounded-xl text-xs transition cursor-pointer"
-                >
-                  {savingProfile ? 'Guardando...' : 'Guardar perfil'}
-                </button>
-              </form>
-            )}
-          </div>
-        )}
-
-        {scope === 'shared' && activeCouple && (
-          <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 shadow-xs">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold text-slate-700">
-                Código actual ({members.length} {members.length === 1 ? 'integrante' : 'integrantes'}):
-              </p>
-              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1">
-                <span className="font-mono text-xs font-extrabold tracking-wider text-slate-900">
-                  {activeCouple.invite_code}
+                  {totalUnreadShared}
                 </span>
-                <button
-                  onClick={handleCopyInviteCode}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
-                >
-                  {copiedCode ? (
-                    <>
-                      <Check className="w-3 h-3 text-emerald-600" /> Copiado
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3" /> Copiar
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {members.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {members.map((m) => {
-                  const style = getAvatarStyle(m.avatar_color);
-                  return (
-                    <span
-                      key={m.id}
-                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-200 rounded-full px-2.5 py-0.5 text-slate-700"
-                    >
-                      <span className={`w-4 h-4 rounded-full inline-flex items-center justify-center text-[10px] ${style.bg}`}>
-                        {m.avatar_emoji || '❤️'}
-                      </span>
-                      {m.display_name || m.email || 'Integrante'}
-                      {m.id === user.id ? ' (vos)' : ''}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setShowSpecialDatesModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
-              >
-                <CalendarHeart className="w-3.5 h-3.5" /> Fechas especiales ({scopedSpecialDates.length})
-              </button>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={managingSpace}
-                  onClick={handleLeaveCouple}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-                >
-                  <UserMinus className="w-3.5 h-3.5" /> Salir
-                </button>
-                <button
-                  type="button"
-                  disabled={managingSpace}
-                  onClick={handleDeleteCouple}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Borrar
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {dataLoading && coupons.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-2">
-            <p className="text-sm font-bold text-slate-700">Cargando tus cupones...</p>
-            <p className="text-xs text-slate-500">Ya ingresaste; estamos trayendo tu información.</p>
-          </div>
-        ) : scope === 'shared' && !activeCouple ? (
-          <div className="space-y-4">
-            <div className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
-              <div className="flex items-center gap-2 text-rose-600">
-                <Heart className="w-5 h-5 fill-rose-600" />
-                <h2 className="text-base font-extrabold text-slate-900">Crear espacio compartido</h2>
-              </div>
-              <p className="text-xs text-slate-500">
-                Generá un código único para armar una cuponera y compartilo con tu pareja o integrantes.
-              </p>
-              <form onSubmit={handleCreateCouple} className="space-y-2.5">
-                <input
-                  type="text"
-                  value={coupleNameInput}
-                  onChange={(e) => setCoupleNameInput(e.target.value)}
-                  placeholder="Nombre de la cuponera (ej: Nuestra Cuponera)"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                />
-                <button
-                  type="submit"
-                  disabled={linkingCouple}
-                  className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
-                >
-                  Generar código único
-                </button>
-              </form>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
-              <div className="flex items-center gap-2 text-slate-800">
-                <Link2 className="w-5 h-5" />
-                <h2 className="text-base font-extrabold text-slate-900">Ya tengo un código</h2>
-              </div>
-              <p className="text-xs text-slate-500">
-                Si ya crearon el espacio, pegá acá el código para sumarte.
-              </p>
-              <form onSubmit={handleJoinCouple} className="flex gap-2">
-                <input
-                  type="text"
-                  required
-                  value={inviteCodeInput}
-                  onChange={(e) => setInviteCodeInput(e.target.value)}
-                  placeholder="AMOR-XXXXX"
-                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase text-slate-900"
-                />
-                <button
-                  type="submit"
-                  disabled={linkingCouple}
-                  className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-4 py-2 rounded-xl text-sm transition cursor-pointer"
-                >
-                  Unirme
-                </button>
-              </form>
-            </div>
-          </div>
-        ) : isHistoryView ? (
-          <div className="space-y-3">
-            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-xs font-extrabold text-slate-900">
-                  Historial ({visibleCoupons.length})
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  Canjeados o vencidos en {scope === 'shared' ? activeCouple?.name : 'tu perfil'}
-                </p>
-              </div>
-
-              {visibleCoupons.length > 0 && (
-                <button
-                  type="button"
-                  disabled={clearingHistory}
-                  onClick={handleClearHistory}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition cursor-pointer shrink-0"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  {clearingHistory ? 'Borrando...' : 'Borrar historial'}
-                </button>
               )}
-            </div>
+            </button>
+            <button
+              onClick={() => {
+                setScope('personal');
+                setSelectedFolderId('ALL');
+                setOwnershipFilter('ALL');
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                scope === 'personal'
+                  ? 'bg-slate-900 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <UserIcon className="w-4 h-4" /> Mi Perfil
+            </button>
+          </div>
 
-            {visibleCoupons.length === 0 ? (
-              <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-1.5">
-                <p className="text-sm font-bold text-slate-700">No hay cupones en el historial.</p>
-                <p className="text-xs text-slate-500">
-                  Cuando canjees un cupón va a aparecer acá con su foto de recuerdo, reacción y botón para repetir.
-                </p>
+          {hasActiveSpace && (
+            <div className="hidden lg:block rounded-2xl bg-white border border-slate-200 p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  Carpetas
+                </h2>
+                <button
+                  onClick={openNewFolderModal}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" /> Nueva
+                </button>
               </div>
-            ) : (
-              visibleCoupons.map((coupon) => {
-                const folderObj = folders.find((f) => f.id === coupon.folder_id);
-                const creatorProfile = allRelatedProfiles.find((m) => m.id === coupon.created_by);
-                const redeemerProfile = allRelatedProfiles.find((m) => m.id === coupon.redeemed_by);
-                const redeemerStyle = getAvatarStyle(redeemerProfile?.avatar_color);
-                const catMeta = getCategoryMeta(coupon.category);
-                const expired = isCouponExpired(coupon.expires_at);
-                const dateStr = formatDateLabel(coupon.redeemed_at || coupon.expires_at);
-                const timeStr = coupon.redeemed_at ? formatTimeOnly(coupon.redeemed_at) : '';
-                const creatorName =
-                  coupon.created_by === user.id
-                    ? 'vos'
-                    : creatorProfile?.display_name || creatorProfile?.email || 'un integrante';
-                const redeemerName =
-                  coupon.redeemed_by === user.id
-                    ? 'Vos'
-                    : redeemerProfile?.display_name || redeemerProfile?.email || 'Integrante';
 
-                return (
-                  <div
-                    key={coupon.id}
-                    className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <h3 className="text-sm font-extrabold text-slate-900">{coupon.title}</h3>
-                          {expired && coupon.status !== 'redeemed' && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                              Vencido
-                            </span>
-                          )}
-                        </div>
-                        {coupon.description && (
-                          <p className="text-xs text-slate-500 mt-0.5">{coupon.description}</p>
-                        )}
-                      </div>
+              <div className="space-y-1">
+                <button
+                  onClick={() => setSelectedFolderId('ALL')}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    selectedFolderId === 'ALL'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>Todas las carpetas</span>
+                  <span className="text-[11px] opacity-80">{ownershipFilteredCoupons.length}</span>
+                </button>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${catMeta.badgeClass}`}>
-                          {catMeta.label}
-                        </span>
+                {scopedFolders.map((folder) => {
+                  const count = ownershipFilteredCoupons.filter((c) => c.folder_id === folder.id).length;
+                  const isSelected = selectedFolderId === folder.id;
+                  return (
+                    <div
+                      key={folder.id}
+                      className={`flex items-center justify-between rounded-xl text-xs font-bold transition ${
+                        isSelected
+                          ? 'bg-rose-600 text-white'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <button
+                        onClick={() => setSelectedFolderId(folder.id)}
+                        className="flex-1 flex items-center gap-2 px-3 py-2 text-left min-w-0 cursor-pointer"
+                      >
+                        <Folder className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{folder.name}</span>
+                        <span className="text-[11px] opacity-80 ml-auto">{count}</span>
+                      </button>
+                      <div className="flex items-center pr-1.5">
                         <button
-                          type="button"
-                          onClick={() => handleDeleteCoupon(coupon.id)}
-                          title="Borrar este cupón del historial"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                          onClick={() => openEditFolderModal(folder)}
+                          title="Renombrar carpeta"
+                          className={`p-1 rounded-lg cursor-pointer ${
+                            isSelected ? 'text-rose-100 hover:text-white' : 'text-slate-400 hover:text-slate-800'
+                          }`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteFolder(folder.id)}
+                          title="Eliminar carpeta"
+                          className={`p-1 rounded-lg cursor-pointer ${
+                            isSelected ? 'text-rose-200 hover:text-white' : 'text-slate-400 hover:text-red-600'
+                          }`}
+                        >
+                          <X className="w-3 h-3" />
                         </button>
                       </div>
                     </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-                    {coupon.redemption_note && (
-                      <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 flex items-start gap-2">
-                        <MessageSquareQuote className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-                        <p className="text-xs text-slate-700">&ldquo;{coupon.redemption_note}&rdquo;</p>
-                      </div>
-                    )}
+          {hasActiveSpace && (
+            <div className="rounded-2xl bg-white border border-slate-200 p-3.5">
+              <button
+                type="button"
+                onClick={() => setShowStats((prev) => !prev)}
+                className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+                    <BarChart3 className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-extrabold text-slate-900">
+                      Estadísticas · {stats.redeemedCount} canjeados de {stats.totalCoupons}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Racha: {stats.weeklyStreak}{' '}
+                      {stats.weeklyStreak === 1 ? 'semana seguida' : 'semanas seguidas'} · Top:{' '}
+                      {stats.topCategoryLabel}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-slate-500">
+                  {showStats ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
+              </button>
 
-                    {/* Foto de recuerdo opcional */}
-                    {coupon.memory_photo_url ? (
-                      <div className="relative rounded-xl overflow-hidden border border-slate-200">
-                        <img
-                          src={coupon.memory_photo_url}
-                          alt={`Recuerdo de ${coupon.title}`}
-                          className="w-full max-h-56 object-cover"
-                        />
-                        <label className="absolute bottom-2 right-2 inline-flex items-center gap-1 bg-black/70 hover:bg-black text-white text-[11px] font-bold px-2.5 py-1 rounded-lg cursor-pointer">
-                          <Camera className="w-3 h-3" />
-                          {uploadingPhotoForId === coupon.id ? 'Subiendo...' : 'Cambiar foto'}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) handleUploadMemoryPhoto(coupon.id, file);
-                            }}
-                          />
-                        </label>
-                      </div>
-                    ) : (
-                      <div>
-                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer">
-                          <Camera className="w-3.5 h-3.5 text-rose-600" />
-                          {uploadingPhotoForId === coupon.id
-                            ? 'Subiendo recuerdo...'
-                            : 'Agregar foto recuerdo'}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) handleUploadMemoryPhoto(coupon.id, file);
-                            }}
-                          />
-                        </label>
-                      </div>
-                    )}
-
-                    {/* Reacciones + Guardar para repetir */}
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <div className="flex items-center gap-1">
-                        {QUICK_REACTIONS.map((emoji) => {
-                          const active = coupon.reaction === emoji;
-                          return (
-                            <button
-                              key={emoji}
-                              type="button"
-                              onClick={() => handleSetReaction(coupon.id, emoji)}
-                              className={`px-2 py-1 rounded-lg text-xs border transition cursor-pointer ${
-                                active
-                                  ? 'bg-rose-50 border-rose-300 scale-105 font-bold'
-                                  : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                              }`}
-                            >
-                              {emoji}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => handleRepeatCoupon(coupon)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
-                      >
-                        <Repeat className="w-3 h-3" /> Repetir cupón
-                      </button>
+              {showStats && (
+                <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-xl bg-amber-50/70 border border-amber-100 p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-amber-700">Racha semanal</p>
+                    <p className="text-sm font-extrabold text-slate-900 mt-0.5 flex items-center gap-1">
+                      <Flame className="w-3.5 h-3.5 text-amber-600 fill-amber-500" />
+                      {stats.weeklyStreak} {stats.weeklyStreak === 1 ? 'semana' : 'semanas'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-slate-400">Creados por vos</p>
+                    <p className="text-sm font-extrabold text-slate-900 mt-0.5">{stats.createdByMe}</p>
+                  </div>
+                  {scope === 'shared' ? (
+                    <div className="rounded-xl bg-slate-50 p-2.5">
+                      <p className="text-[10px] font-bold uppercase text-slate-400">De tu pareja / grupo</p>
+                      <p className="text-sm font-extrabold text-slate-900 mt-0.5">
+                        {stats.createdByPartner}
+                      </p>
                     </div>
+                  ) : (
+                    <div className="rounded-xl bg-slate-50 p-2.5">
+                      <p className="text-[10px] font-bold uppercase text-slate-400">Canjeados</p>
+                      <p className="text-sm font-extrabold text-slate-900 mt-0.5">
+                        {stats.redeemedCount}
+                      </p>
+                    </div>
+                  )}
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-slate-400">Categoría favorita</p>
+                    <p className="text-sm font-extrabold text-slate-900 mt-0.5">
+                      {stats.topCategoryLabel}
+                    </p>
+                  </div>
+                  <div className="col-span-2 rounded-xl bg-rose-50/60 border border-rose-100 p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-rose-600">Último plan canjeado</p>
+                    <p className="text-xs font-extrabold text-slate-900 mt-0.5 truncate">
+                      {stats.lastPlanTitle}
+                      {stats.lastPlanDate ? ` · ${stats.lastPlanDate}` : ''}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-                      <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                        <span
-                          className={`w-5 h-5 rounded-full inline-flex items-center justify-center text-[10px] ${redeemerStyle.bg}`}
+          {scope === 'personal' && (
+            <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={`w-10 h-10 shrink-0 rounded-2xl flex items-center justify-center text-lg ${myAvatar.bg}`}>
+                    {profile?.avatar_emoji || '❤️'}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-slate-900 truncate">{resolvedDisplayName}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{user.email}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingProfile((prev) => !prev)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 transition cursor-pointer"
+                >
+                  <Pencil className="w-3 h-3" /> {editingProfile ? 'Cancelar' : 'Editar'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={pushLoading}
+                  onClick={handleEnablePush}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    pushEnabled
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                  }`}
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  {pushLoading
+                    ? 'Activando...'
+                    : pushEnabled
+                    ? 'Push activas'
+                    : 'Activar notificaciones Push'}
+                </button>
+
+                {deferredInstallPrompt && (
+                  <button
+                    type="button"
+                    onClick={handleInstallPwa}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Instalar App
+                  </button>
+                )}
+              </div>
+
+              {editingProfile && (
+                <form onSubmit={handleSaveProfile} className="pt-2 border-t border-slate-100 space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Nombre visible</label>
+                    <input
+                      type="text"
+                      required
+                      value={profileNameInput}
+                      onChange={(e) => setProfileNameInput(e.target.value)}
+                      placeholder="Tu nombre o apodo"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Ícono / Avatar</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {AVATAR_EMOJIS.map((em) => (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={() => setProfileEmojiInput(em)}
+                          className={`w-8 h-8 rounded-xl text-base flex items-center justify-center border transition cursor-pointer ${
+                            profileEmojiInput === em
+                              ? 'border-rose-600 bg-rose-50 scale-105'
+                              : 'border-slate-200 bg-white'
+                          }`}
                         >
-                          {redeemerProfile?.avatar_emoji || '✅'}
-                        </span>
-                        <span>
-                          {coupon.redeemed_by ? `Canjeado por ${redeemerName}` : 'Sin canjear'}
-                          {scope === 'shared' ? ` · De ${creatorName}` : ''}
-                        </span>
-                      </div>
-
-                      <div className="inline-flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="w-3 h-3" /> {dateStr}
-                        </span>
-                        {timeStr && (
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="w-3 h-3" /> {timeStr}
-                          </span>
-                        )}
-                        {folderObj && (
-                          <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-bold">
-                            <Folder className="w-2.5 h-2.5" /> {folderObj.name}
-                          </span>
-                        )}
-                      </div>
+                          {em}
+                        </button>
+                      ))}
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Color de perfil</label>
+                    <div className="flex items-center gap-2">
+                      {AVATAR_COLORS.map((col) => (
+                        <button
+                          key={col.id}
+                          type="button"
+                          onClick={() => setProfileColorInput(col.id)}
+                          className={`w-7 h-7 rounded-full ${col.bg} transition cursor-pointer ${
+                            profileColorInput === col.id ? `ring-2 ${col.ring} scale-110` : ''
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 rounded-xl text-xs transition cursor-pointer"
+                  >
+                    {savingProfile ? 'Guardando...' : 'Guardar perfil'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {scope === 'shared' && activeCouple && (
+            <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-700">
+                  Código ({members.length} {members.length === 1 ? 'integrante' : 'integrantes'}):
+                </p>
+                <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1">
+                  <span className="font-mono text-xs font-extrabold tracking-wider text-slate-900">
+                    {activeCouple.invite_code}
+                  </span>
+                  <button
+                    onClick={handleCopyInviteCode}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                  >
+                    {copiedCode ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-600" /> Copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" /> Copiar
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {members.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {members.map((m) => {
+                    const style = getAvatarStyle(m.avatar_color);
+                    return (
+                      <span
+                        key={m.id}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-200 rounded-full px-2.5 py-0.5 text-slate-700"
+                      >
+                        <span className={`w-4 h-4 rounded-full inline-flex items-center justify-center text-[10px] ${style.bg}`}>
+                          {m.avatar_emoji || '❤️'}
+                        </span>
+                        {m.display_name || m.email || 'Integrante'}
+                        {m.id === user.id ? ' (vos)' : ''}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowSpecialDatesModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
+                >
+                  <CalendarHeart className="w-3.5 h-3.5" /> Fechas ({scopedSpecialDates.length})
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={managingSpace}
+                    onClick={handleLeaveCouple}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                  >
+                    <UserMinus className="w-3.5 h-3.5" /> Salir
+                  </button>
+                  <button
+                    type="button"
+                    disabled={managingSpace}
+                    onClick={handleDeleteCouple}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Borrar
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {scope === 'shared' && activeCouple && (
+            <div className="hidden lg:block space-y-2.5">
+              <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 text-rose-600">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <h2 className="text-xs font-extrabold text-slate-800">
+                    Crear otro espacio compartido
+                  </h2>
+                </div>
+                <form onSubmit={handleCreateCouple} className="space-y-2">
+                  <input
+                    type="text"
+                    value={coupleNameInput}
+                    onChange={(e) => setCoupleNameInput(e.target.value)}
+                    placeholder="Nombre del nuevo espacio"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900"
+                  />
+                  <button
+                    type="submit"
+                    disabled={linkingCouple}
+                    className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs transition cursor-pointer"
+                  >
+                    Generar código único
+                  </button>
+                </form>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 text-slate-700">
+                  <Link2 className="w-3.5 h-3.5 shrink-0" />
+                  <h2 className="text-xs font-extrabold text-slate-800">Unirme a otro código</h2>
+                </div>
+                <form onSubmit={handleJoinCouple} className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={inviteCodeInput}
+                    onChange={(e) => setInviteCodeInput(e.target.value)}
+                    placeholder="AMOR-XXXXX"
+                    className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-mono uppercase text-slate-900"
+                  />
+                  <button
+                    type="submit"
+                    disabled={linkingCouple}
+                    className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3.5 py-1.5 rounded-xl text-xs transition cursor-pointer"
+                  >
+                    Unirme
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+        </aside>
+
+        <section className="lg:col-span-8 space-y-4 mt-4 lg:mt-0">
+          {hasActiveSpace && (
+            <div className="hidden lg:block bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+                  {scope === 'shared' ? (
+                    <>
+                      <button
+                        onClick={() => setOwnershipFilter('ALL')}
+                        className={`py-1.5 px-3 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          ownershipFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                        }`}
+                      >
+                        Todos ({activeScopedCoupons.length})
+                      </button>
+                      <button
+                        onClick={() => setOwnershipFilter('FOR_ME')}
+                        className={`py-1.5 px-3 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          ownershipFilter === 'FOR_ME' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
+                        }`}
+                      >
+                        Para vos ({activeScopedCoupons.filter((c) => c.created_by !== user.id).length})
+                      </button>
+                      <button
+                        onClick={() => setOwnershipFilter('MINE')}
+                        className={`py-1.5 px-3 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          ownershipFilter === 'MINE' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500'
+                        }`}
+                      >
+                        Tuyos ({activeScopedCoupons.filter((c) => c.created_by === user.id).length})
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => setOwnershipFilter('ALL')}
+                      className={`py-1.5 px-3 text-xs font-bold rounded-lg transition cursor-pointer ${
+                        ownershipFilter === 'ALL' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                      }`}
+                    >
+                      Disponibles ({activeScopedCoupons.length})
+                    </button>
+                  )}
+
+                  <button
+                    onClick={() => setOwnershipFilter('HISTORY')}
+                    className={`inline-flex items-center gap-1.5 py-1.5 px-3 text-xs font-bold rounded-lg transition cursor-pointer ${
+                      ownershipFilter === 'HISTORY'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>Historial ({historyScopedCoupons.length})</span>
+                  </button>
+                </div>
+
+                <div className="relative w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar cupón..."
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-8 py-1.5 text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-rose-300"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="text-slate-400 hover:text-slate-700 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  onClick={() => setCategoryFilter('ALL')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    categoryFilter === 'ALL'
+                      ? 'bg-slate-800 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  Todas las categorías
+                </button>
+                {CATEGORY_OPTIONS.map((cat) => (
+                  <button
+                    key={cat.value}
+                    onClick={() => setCategoryFilter(cat.value)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      categoryFilter === cat.value
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {toast && (
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs font-semibold text-emerald-800 flex items-center justify-between gap-2">
+              <span className="min-w-0">{toast}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                {undoRedeem && (
+                  <button
+                    type="button"
+                    disabled={undoing}
+                    onClick={handleUndoRedeem}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold transition cursor-pointer"
+                  >
+                    <Undo2 className="w-3 h-3" />
+                    {undoing ? 'Deshaciendo...' : 'Deshacer'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToast(null);
+                    setUndoRedeem(null);
+                  }}
+                  className="text-emerald-700 underline cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          )}
+
+          {dataLoading && coupons.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
+              <p className="text-sm font-bold text-slate-700">Cargando tus cupones...</p>
+              <p className="text-xs text-slate-500">Ya ingresaste; estamos trayendo tu información.</p>
+            </div>
+          ) : scope === 'shared' && !activeCouple ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+                <div className="flex items-center gap-2 text-rose-600">
+                  <Heart className="w-5 h-5 fill-rose-600" />
+                  <h2 className="text-base font-extrabold text-slate-900">Crear espacio compartido</h2>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Generá un código único para armar una cuponera y compartilo con tu pareja o integrantes.
+                </p>
+                <form onSubmit={handleCreateCouple} className="space-y-2.5">
+                  <input
+                    type="text"
+                    value={coupleNameInput}
+                    onChange={(e) => setCoupleNameInput(e.target.value)}
+                    placeholder="Nombre de la cuponera (ej: Nuestra Cuponera)"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  />
+                  <button
+                    type="submit"
+                    disabled={linkingCouple}
+                    className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
+                  >
+                    Generar código único
+                  </button>
+                </form>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-3xl p-5 space-y-3">
+                <div className="flex items-center gap-2 text-slate-800">
+                  <Link2 className="w-5 h-5" />
+                  <h2 className="text-base font-extrabold text-slate-900">Ya tengo un código</h2>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Si ya crearon el espacio, pegá acá el código para sumarte.
+                </p>
+                <form onSubmit={handleJoinCouple} className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={inviteCodeInput}
+                    onChange={(e) => setInviteCodeInput(e.target.value)}
+                    placeholder="AMOR-XXXXX"
+                    className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase text-slate-900"
+                  />
+                  <button
+                    type="submit"
+                    disabled={linkingCouple}
+                    className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-4 py-2 rounded-xl text-sm transition cursor-pointer"
+                  >
+                    Unirme
+                  </button>
+                </form>
+              </div>
+            </div>
+          ) : isHistoryView ? (
+            <div className="space-y-3">
+              <div className="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs lg:text-sm font-extrabold text-slate-900">
+                    Historial ({visibleCoupons.length})
+                  </h2>
+                  <p className="text-[11px] lg:text-xs text-slate-500">
+                    Canjeados o vencidos en {scope === 'shared' ? activeCouple?.name : 'tu perfil'}
+                  </p>
+                </div>
+
+                {visibleCoupons.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={clearingHistory}
+                    onClick={handleClearHistory}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {clearingHistory ? 'Borrando...' : 'Borrar historial'}
+                  </button>
+                )}
+              </div>
+
+              {visibleCoupons.length === 0 ? (
+                <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-1.5">
+                  <p className="text-sm font-bold text-slate-700">No hay cupones en el historial.</p>
+                  <p className="text-xs text-slate-500">
+                    Cuando canjees un cupón va a aparecer acá con su foto de recuerdo, reacción y botón para repetir.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {visibleCoupons.map((coupon) => {
+                    const folderObj = folders.find((f) => f.id === coupon.folder_id);
+                    const creatorProfile = allRelatedProfiles.find((m) => m.id === coupon.created_by);
+                    const redeemerProfile = allRelatedProfiles.find((m) => m.id === coupon.redeemed_by);
+                    const redeemerStyle = getAvatarStyle(redeemerProfile?.avatar_color);
+                    const catMeta = getCategoryMeta(coupon.category);
+                    const expired = isCouponExpired(coupon.expires_at);
+                    const dateStr = formatDateLabel(coupon.redeemed_at || coupon.expires_at);
+                    const timeStr = coupon.redeemed_at ? formatTimeOnly(coupon.redeemed_at) : '';
+                    const creatorName =
+                      coupon.created_by === user.id
+                        ? 'vos'
+                        : creatorProfile?.display_name || creatorProfile?.email || 'un integrante';
+                    const redeemerName =
+                      coupon.redeemed_by === user.id
+                        ? 'Vos'
+                        : redeemerProfile?.display_name || redeemerProfile?.email || 'Integrante';
+
+                    return (
+                      <div
+                        key={coupon.id}
+                        className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 flex flex-col justify-between"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h3 className="text-sm font-extrabold text-slate-900">{coupon.title}</h3>
+                                {expired && coupon.status !== 'redeemed' && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                    Vencido
+                                  </span>
+                                )}
+                              </div>
+                              {coupon.description && (
+                                <p className="text-xs text-slate-500 mt-0.5">{coupon.description}</p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${catMeta.badgeClass}`}>
+                                {catMeta.label}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCoupon(coupon.id)}
+                                title="Borrar este cupón del historial"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {coupon.redemption_note && (
+                            <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 flex items-start gap-2">
+                              <MessageSquareQuote className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                              <p className="text-xs text-slate-700">&ldquo;{coupon.redemption_note}&rdquo;</p>
+                            </div>
+                          )}
+
+                          {coupon.memory_photo_url ? (
+                            <div className="relative rounded-xl overflow-hidden border border-slate-200">
+                              <img
+                                src={coupon.memory_photo_url}
+                                alt={`Recuerdo de ${coupon.title}`}
+                                className="w-full max-h-52 object-cover"
+                              />
+                              <label className="absolute bottom-2 right-2 inline-flex items-center gap-1 bg-black/70 hover:bg-black text-white text-[11px] font-bold px-2.5 py-1 rounded-lg cursor-pointer">
+                                <Camera className="w-3 h-3" />
+                                {uploadingPhotoForId === coupon.id ? 'Subiendo...' : 'Cambiar foto'}
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) handleUploadMemoryPhoto(coupon.id, file);
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          ) : (
+                            <div>
+                              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer">
+                                <Camera className="w-3.5 h-3.5 text-rose-600" />
+                                {uploadingPhotoForId === coupon.id
+                                  ? 'Subiendo recuerdo...'
+                                  : 'Agregar foto recuerdo'}
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) handleUploadMemoryPhoto(coupon.id, file);
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-2 pt-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1">
+                              {QUICK_REACTIONS.map((emoji) => {
+                                const active = coupon.reaction === emoji;
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => handleSetReaction(coupon.id, emoji)}
+                                    className={`px-2 py-1 rounded-lg text-xs border transition cursor-pointer ${
+                                      active
+                                        ? 'bg-rose-50 border-rose-300 scale-105 font-bold'
+                                        : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    {emoji}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleRepeatCoupon(coupon)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
+                            >
+                              <Repeat className="w-3 h-3" /> Repetir
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
+                            <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                              <span
+                                className={`w-5 h-5 rounded-full inline-flex items-center justify-center text-[10px] ${redeemerStyle.bg}`}
+                              >
+                                {redeemerProfile?.avatar_emoji || '✅'}
+                              </span>
+                              <span>
+                                {coupon.redeemed_by ? `Por ${redeemerName}` : 'Sin canjear'}
+                                {scope === 'shared' ? ` · De ${creatorName}` : ''}
+                              </span>
+                            </div>
+
+                            <div className="inline-flex items-center gap-2">
+                              <span className="inline-flex items-center gap-1">
+                                <Calendar className="w-3 h-3" /> {dateStr}
+                              </span>
+                              {timeStr && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Clock className="w-3 h-3" /> {timeStr}
+                                </span>
+                              )}
+                              {folderObj && (
+                                <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-bold">
+                                  <Folder className="w-2.5 h-2.5" /> {folderObj.name}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : visibleCoupons.length === 0 ? (
+            <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center space-y-2">
+              <p className="text-sm font-bold text-slate-700">
+                {scope === 'shared'
+                  ? 'No hay cupones disponibles con estos filtros.'
+                  : 'Todavía no tenés cupones disponibles en tu perfil individual.'}
+              </p>
+              <p className="text-xs text-slate-500">
+                {scope === 'shared'
+                  ? 'Probá cambiar los filtros o tocá "Regalar" para mandar un cupón al espacio.'
+                  : 'Creá un cupón personal y cuando quieras pasalo al espacio compartido con un toque.'}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {visibleCoupons.map((coupon) => {
+                const folderObj = folders.find((f) => f.id === coupon.folder_id);
+                const isCreatedByMe = coupon.created_by === user.id;
+                const creatorProfile = allRelatedProfiles.find((m) => m.id === coupon.created_by);
+                const redeemerProfile = allRelatedProfiles.find((m) => m.id === coupon.redeemed_by);
+                const creatorLabel =
+                  creatorProfile?.display_name || creatorProfile?.email || 'tu pareja';
+
+                if (
+                  scope === 'shared' &&
+                  !isCreatedByMe &&
+                  coupon.is_scratch &&
+                  !coupon.scratched_at
+                ) {
+                  return (
+                    <ScratchCouponCard
+                      key={coupon.id}
+                      coupon={coupon}
+                      authorLabel={`De ${creatorLabel}`}
+                      onReveal={handleRevealScratch}
+                    />
+                  );
+                }
+
+                const canRedeem = scope === 'personal' ? true : !isCreatedByMe;
+                const ownershipBadge =
+                  scope === 'shared' ? (isCreatedByMe ? 'Tuyo' : 'Para vos') : 'Personal';
+                const authorLabel =
+                  scope === 'shared'
+                    ? isCreatedByMe
+                      ? 'Creado por vos'
+                      : `De ${creatorLabel}`
+                    : undefined;
+
+                const redeemedByLabel = coupon.redeemed_by
+                  ? `Canjeado por ${
+                      redeemerProfile?.display_name ||
+                      redeemerProfile?.email ||
+                      (coupon.redeemed_by === user.id ? 'vos' : 'un integrante')
+                    }`
+                  : undefined;
+
+                const maxUses = getMaxUses(coupon);
+                const usesCount = getUsesCount(coupon);
+                const showPendingScratchBadge =
+                  isCreatedByMe && coupon.is_scratch && !coupon.scratched_at;
+
+                return (
+                  <div key={coupon.id} className="space-y-1.5">
+                    {(maxUses > 1 || coupon.expires_at || showPendingScratchBadge) && (
+                      <div className="flex flex-wrap items-center gap-2 px-1 text-[11px] font-bold text-slate-600">
+                        {showPendingScratchBadge && (
+                          <span className="inline-flex items-center gap-1 bg-pink-50 text-pink-700 border border-pink-200 px-2 py-0.5 rounded-full">
+                            <Gift className="w-3 h-3" /> Sorpresa sin raspar aún
+                          </span>
+                        )}
+                        {maxUses > 1 && (
+                          <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
+                            <Flame className="w-3 h-3" /> Usos: {usesCount}/{maxUses}
+                          </span>
+                        )}
+                        {coupon.expires_at && (
+                          <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                            <Timer className="w-3 h-3" /> Vence {formatDateLabel(coupon.expires_at)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <CouponCard
+                      id={coupon.id}
+                      title={coupon.title}
+                      description={coupon.description}
+                      category={coupon.category}
+                      folder={folderObj?.name}
+                      status={coupon.status}
+                      canRedeem={canRedeem}
+                      isMine={isCreatedByMe}
+                      ownershipBadge={ownershipBadge}
+                      authorLabel={authorLabel}
+                      redeemedAt={coupon.redeemed_at || undefined}
+                      redeemedByLabel={redeemedByLabel}
+                      redemptionNote={coupon.redemption_note || undefined}
+                      onRedeem={handleRedeem}
+                      onEdit={isCreatedByMe || scope === 'personal' ? openEditCouponModal : undefined}
+                      onDelete={isCreatedByMe ? handleDeleteCoupon : undefined}
+                      onSendToPartner={
+                        scope === 'personal' && coupon.status === 'active' && activeCouple
+                          ? handleSendPersonalToPartner
+                          : undefined
+                      }
+                    />
                   </div>
                 );
-              })
-            )}
-          </div>
-        ) : visibleCoupons.length === 0 ? (
-          <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-2">
-            <p className="text-sm font-bold text-slate-700">
-              {scope === 'shared'
-                ? 'No hay cupones disponibles con estos filtros.'
-                : 'Todavía no tenés cupones disponibles en tu perfil individual.'}
-            </p>
-            <p className="text-xs text-slate-500">
-              {scope === 'shared'
-                ? 'Probá cambiar los filtros o tocá "Regalar" para mandar un cupón al espacio.'
-                : 'Creá un cupón personal y cuando quieras pasalo al espacio compartido con un toque.'}
-            </p>
-          </div>
-        ) : (
-          visibleCoupons.map((coupon) => {
-            const folderObj = folders.find((f) => f.id === coupon.folder_id);
-            const isCreatedByMe = coupon.created_by === user.id;
-            const creatorProfile = allRelatedProfiles.find((m) => m.id === coupon.created_by);
-            const redeemerProfile = allRelatedProfiles.find((m) => m.id === coupon.redeemed_by);
-            const creatorLabel =
-              creatorProfile?.display_name || creatorProfile?.email || 'tu pareja';
-
-            // Si es raspadita recibida y todavía no fue raspada, mostrar tarjeta interactiva para raspar
-            if (
-              scope === 'shared' &&
-              !isCreatedByMe &&
-              coupon.is_scratch &&
-              !coupon.scratched_at
-            ) {
-              return (
-                <ScratchCouponCard
-                  key={coupon.id}
-                  coupon={coupon}
-                  authorLabel={`De ${creatorLabel}`}
-                  onReveal={handleRevealScratch}
-                />
-              );
-            }
-
-            const canRedeem = scope === 'personal' ? true : !isCreatedByMe;
-            const ownershipBadge =
-              scope === 'shared' ? (isCreatedByMe ? 'Tuyo' : 'Para vos') : 'Personal';
-            const authorLabel =
-              scope === 'shared'
-                ? isCreatedByMe
-                  ? 'Creado por vos'
-                  : `De ${creatorLabel}`
-                : undefined;
-
-            const redeemedByLabel = coupon.redeemed_by
-              ? `Canjeado por ${
-                  redeemerProfile?.display_name ||
-                  redeemerProfile?.email ||
-                  (coupon.redeemed_by === user.id ? 'vos' : 'un integrante')
-                }`
-              : undefined;
-
-            const maxUses = getMaxUses(coupon);
-            const usesCount = getUsesCount(coupon);
-            const showPendingScratchBadge =
-              isCreatedByMe && coupon.is_scratch && !coupon.scratched_at;
-
-            return (
-              <div key={coupon.id} className="space-y-1.5">
-                {(maxUses > 1 || coupon.expires_at || showPendingScratchBadge) && (
-                  <div className="flex flex-wrap items-center gap-2 px-1 text-[11px] font-bold text-slate-600">
-                    {showPendingScratchBadge && (
-                      <span className="inline-flex items-center gap-1 bg-pink-50 text-pink-700 border border-pink-200 px-2 py-0.5 rounded-full">
-                        <Gift className="w-3 h-3" /> Sorpresa sin raspar aún
-                      </span>
-                    )}
-                    {maxUses > 1 && (
-                      <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
-                        <Flame className="w-3 h-3" /> Usos: {usesCount}/{maxUses}
-                      </span>
-                    )}
-                    {coupon.expires_at && (
-                      <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
-                        <Timer className="w-3 h-3" /> Vence {formatDateLabel(coupon.expires_at)}
-                      </span>
-                    )}
-                  </div>
-                )}
-                <CouponCard
-                  id={coupon.id}
-                  title={coupon.title}
-                  description={coupon.description}
-                  category={coupon.category}
-                  folder={folderObj?.name}
-                  status={coupon.status}
-                  canRedeem={canRedeem}
-                  isMine={isCreatedByMe}
-                  ownershipBadge={ownershipBadge}
-                  authorLabel={authorLabel}
-                  redeemedAt={coupon.redeemed_at || undefined}
-                  redeemedByLabel={redeemedByLabel}
-                  redemptionNote={coupon.redemption_note || undefined}
-                  onRedeem={handleRedeem}
-                  onEdit={isCreatedByMe || scope === 'personal' ? openEditCouponModal : undefined}
-                  onDelete={isCreatedByMe ? handleDeleteCoupon : undefined}
-                  onSendToPartner={
-                    scope === 'personal' && coupon.status === 'active' && activeCouple
-                      ? handleSendPersonalToPartner
-                      : undefined
-                  }
-                />
-              </div>
-            );
-          })
-        )}
-
-        {scope === 'shared' && activeCouple && (
-          <div className="pt-1 space-y-2.5">
-            <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-3.5 space-y-2">
-              <div className="flex items-center gap-1.5 text-rose-600">
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <h2 className="text-xs font-extrabold text-slate-800">
-                  Crear otro espacio (sin perder {activeCouple.name})
-                </h2>
-              </div>
-              <form onSubmit={handleCreateCouple} className="space-y-2">
-                <input
-                  type="text"
-                  value={coupleNameInput}
-                  onChange={(e) => setCoupleNameInput(e.target.value)}
-                  placeholder="Nombre del nuevo espacio"
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900"
-                />
-                <button
-                  type="submit"
-                  disabled={linkingCouple}
-                  className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs transition cursor-pointer"
-                >
-                  Generar código único
-                </button>
-              </form>
+              })}
             </div>
+          )}
 
-            <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-3.5 space-y-2">
-              <div className="flex items-center gap-1.5 text-slate-700">
-                <Link2 className="w-3.5 h-3.5 shrink-0" />
-                <h2 className="text-xs font-extrabold text-slate-800">
-                  Unirme a otro código (manteniendo los actuales)
-                </h2>
+          {scope === 'shared' && activeCouple && (
+            <div className="lg:hidden pt-1 space-y-2.5">
+              <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 text-rose-600">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <h2 className="text-xs font-extrabold text-slate-800">
+                    Crear otro espacio (sin perder {activeCouple.name})
+                  </h2>
+                </div>
+                <form onSubmit={handleCreateCouple} className="space-y-2">
+                  <input
+                    type="text"
+                    value={coupleNameInput}
+                    onChange={(e) => setCoupleNameInput(e.target.value)}
+                    placeholder="Nombre del nuevo espacio"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900"
+                  />
+                  <button
+                    type="submit"
+                    disabled={linkingCouple}
+                    className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs transition cursor-pointer"
+                  >
+                    Generar código único
+                  </button>
+                </form>
               </div>
-              <form onSubmit={handleJoinCouple} className="flex gap-2">
-                <input
-                  type="text"
-                  required
-                  value={inviteCodeInput}
-                  onChange={(e) => setInviteCodeInput(e.target.value)}
-                  placeholder="AMOR-XXXXX"
-                  className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-mono uppercase text-slate-900"
-                />
-                <button
-                  type="submit"
-                  disabled={linkingCouple}
-                  className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3.5 py-1.5 rounded-xl text-xs transition cursor-pointer"
-                >
-                  Unirme
-                </button>
-              </form>
-            </div>
-          </div>
-        )}
-      </section>
 
-      {/* Modal de Fechas Especiales con Cupón Automático */}
+              <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 text-slate-700">
+                  <Link2 className="w-3.5 h-3.5 shrink-0" />
+                  <h2 className="text-xs font-extrabold text-slate-800">
+                    Unirme a otro código (manteniendo los actuales)
+                  </h2>
+                </div>
+                <form onSubmit={handleJoinCouple} className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={inviteCodeInput}
+                    onChange={(e) => setInviteCodeInput(e.target.value)}
+                    placeholder="AMOR-XXXXX"
+                    className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-mono uppercase text-slate-900"
+                  />
+                  <button
+                    type="submit"
+                    disabled={linkingCouple}
+                    className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3.5 py-1.5 rounded-xl text-xs transition cursor-pointer"
+                  >
+                    Unirme
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
       {showSpecialDatesModal && activeCouple && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto shadow-xl">
+          <div className="w-full max-w-md bg-white rounded-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto shadow-xl">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
@@ -3562,7 +3839,7 @@ export default function CuponeraApp() {
             }
           `}</style>
 
-          <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-xl">
+          <div className="w-full max-w-md bg-white rounded-3xl p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-xl">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
@@ -3726,7 +4003,7 @@ export default function CuponeraApp() {
                 {duelWager.trim() && (
                   <p className="text-xs text-slate-600">Apuesta: &ldquo;{duelWager.trim()}&rdquo;</p>
                 )}
-                {!(scope === 'shared' && !activeCouple) && (
+                {hasActiveSpace && (
                   <button
                     type="button"
                     onClick={handleCreateCouponFromDuel}
@@ -3793,7 +4070,7 @@ export default function CuponeraApp() {
             </div>
           )}
 
-          <div className="relative z-10 w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-xl">
+          <div className="relative z-10 w-full max-w-md bg-white rounded-3xl p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-xl">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center">
