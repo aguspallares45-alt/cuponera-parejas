@@ -1447,7 +1447,7 @@ export default function CuponeraApp() {
     const currentMod = ((coinRotationY % 360) + 360) % 360;
     const targetMod = winner === 'A' ? 0 : 180;
     const delta = (targetMod - currentMod + 360) % 360;
-    const fullSpins = 360 * 5;
+    const fullSpins = 360 * 9;
     const nextRot = coinRotationY + fullSpins + delta;
 
     setCoinRotationY(nextRot);
@@ -1456,7 +1456,7 @@ export default function CuponeraApp() {
     coinTimeoutRef.current = setTimeout(() => {
       setIsFlippingCoin(false);
       setDuelWinnerSide(winner);
-    }, 1500);
+    }, 2550);
   };
 
   const handleSpinRoulette = () => {
@@ -2320,15 +2320,39 @@ export default function CuponeraApp() {
       {showDuel && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 overflow-hidden">
           <style>{`
-            @keyframes cuponeraCoinHop {
+            @keyframes cuponeraCoinJump {
               0% {
                 transform: translateY(0px) scale(1);
               }
-              45% {
-                transform: translateY(-34px) scale(1.08);
+              42% {
+                transform: translateY(-54px) scale(1.14);
+              }
+              76% {
+                transform: translateY(-8px) scale(1.02);
+              }
+              88% {
+                transform: translateY(-18px) scale(1.05);
               }
               100% {
                 transform: translateY(0px) scale(1);
+              }
+            }
+
+            @keyframes cuponeraCoinSpin3D {
+              0% {
+                transform: rotateX(0deg) rotateY(0deg);
+              }
+              25% {
+                transform: rotateX(18deg) rotateY(900deg);
+              }
+              55% {
+                transform: rotateX(-16deg) rotateY(1980deg);
+              }
+              82% {
+                transform: rotateX(10deg) rotateY(2880deg);
+              }
+              100% {
+                transform: rotateX(0deg) rotateY(var(--coin-target-y, 0deg));
               }
             }
           `}</style>
@@ -2412,39 +2436,44 @@ export default function CuponeraApp() {
 
             {duelError && <p className="text-xs font-bold text-red-600">{duelError}</p>}
 
-            <div className="flex flex-col items-center justify-center py-2">
+            <div className="flex flex-col items-center justify-center pt-10 pb-2">
               <div
                 key={coinAnimKey}
                 style={{
                   animation: isFlippingCoin
-                    ? 'cuponeraCoinHop 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards'
+                    ? 'cuponeraCoinJump 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards'
                     : 'none',
                 }}
               >
                 <div
-                  className="relative w-32 h-32"
+                  className="relative w-36 h-36"
                   style={{
-                    perspective: '900px',
+                    perspective: '1100px',
                   }}
                 >
                   <div
+                    style={
+                      {
+                        transformStyle: 'preserve-3d',
+                        '--coin-target-y': `${coinRotationY}deg`,
+                        transform: isFlippingCoin
+                          ? undefined
+                          : `rotateX(0deg) rotateY(${coinRotationY}deg)`,
+                        animation: isFlippingCoin
+                          ? 'cuponeraCoinSpin3D 2.5s cubic-bezier(0.16, 0.88, 0.24, 1) forwards'
+                          : 'none',
+                      } as React.CSSProperties
+                    }
                     className="w-full h-full relative"
-                    style={{
-                      transformStyle: 'preserve-3d',
-                      transform: `rotateY(${coinRotationY}deg)`,
-                      transition: isFlippingCoin
-                        ? 'transform 1.5s cubic-bezier(0.2, 0.85, 0.25, 1)'
-                        : 'none',
-                    }}
                   >
                     <div
                       style={{ backfaceVisibility: 'hidden' }}
-                      className="absolute inset-0 rounded-full bg-gradient-to-br from-rose-500 to-rose-700 border-4 border-amber-300 shadow-lg flex flex-col items-center justify-center p-3 text-center text-white"
+                      className="absolute inset-0 rounded-full bg-gradient-to-br from-rose-500 via-rose-600 to-rose-800 border-4 border-amber-300 ring-2 ring-amber-500/50 shadow-xl flex flex-col items-center justify-center p-3 text-center text-white"
                     >
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-200">
                         Opción 1
                       </span>
-                      <span className="text-xs font-extrabold leading-tight line-clamp-2 mt-0.5">
+                      <span className="text-xs font-extrabold leading-tight line-clamp-2 mt-1">
                         {duelOptionA.trim() || 'A'}
                       </span>
                     </div>
@@ -2454,12 +2483,12 @@ export default function CuponeraApp() {
                         backfaceVisibility: 'hidden',
                         transform: 'rotateY(180deg)',
                       }}
-                      className="absolute inset-0 rounded-full bg-gradient-to-br from-indigo-500 to-indigo-700 border-4 border-amber-300 shadow-lg flex flex-col items-center justify-center p-3 text-center text-white"
+                      className="absolute inset-0 rounded-full bg-gradient-to-br from-indigo-500 via-indigo-600 to-indigo-800 border-4 border-amber-300 ring-2 ring-amber-500/50 shadow-xl flex flex-col items-center justify-center p-3 text-center text-white"
                     >
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-200">
                         Opción 2
                       </span>
-                      <span className="text-xs font-extrabold leading-tight line-clamp-2 mt-0.5">
+                      <span className="text-xs font-extrabold leading-tight line-clamp-2 mt-1">
                         {duelOptionB.trim() || 'B'}
                       </span>
                     </div>
@@ -2490,7 +2519,7 @@ export default function CuponeraApp() {
                 className="w-full inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-extrabold py-3 rounded-xl text-sm transition cursor-pointer"
               >
                 <Coins className="w-4 h-4" />
-                {isFlippingCoin ? 'Lanzando moneda...' : '¡Lanzar moneda!'}
+                {isFlippingCoin ? 'Girando moneda en el aire...' : '¡Lanzar moneda!'}
               </button>
             )}
           </div>
