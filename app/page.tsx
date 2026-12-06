@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from '@supabase/supabase-js';
 import {
   Plus,
@@ -29,6 +29,14 @@ import {
   Dices,
   Swords,
   Coins,
+  Volume2,
+  VolumeX,
+  BarChart3,
+  Repeat,
+  Timer,
+  Flame,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { COUPON_TEMPLATES, Category, CouponTemplate } from '@/lib/templates';
@@ -79,11 +87,20 @@ interface CouponItem {
   redeemed_at: string | null;
   redeemed_by?: string | null;
   redemption_note?: string | null;
+  expires_at?: string | null;
+  max_uses?: number | null;
+  uses_count?: number | null;
+  reaction?: string | null;
 }
 
 interface UndoRedeemState {
   couponId: string;
   couponTitle: string;
+  previousStatus: 'active' | 'redeemed';
+  previousUsesCount: number;
+  previousRedeemedAt: string | null;
+  previousRedeemedBy: string | null;
+  previousNote: string | null;
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -101,6 +118,8 @@ const CATEGORY_OPTIONS: { value: Category; label: string; badgeClass: string }[]
   { value: 'picante', label: 'Picante', badgeClass: 'bg-red-100 text-red-700' },
   { value: 'relax', label: 'Relax', badgeClass: 'bg-emerald-100 text-emerald-700' },
 ];
+
+const QUICK_REACTIONS = ['❤️', '🔥', '😍', '😂'];
 
 const ROULETTE_COLORS = [
   '#e11d48',
@@ -128,10 +147,10 @@ const CONFETTI_PIECES = [
   { left: '94%', delay: '180ms', duration: '2100ms', color: '#ec4899', rot: '155deg' },
 ];
 
-const CHALLENGE_PRESETS: { label: string; optA: string; optB: string }[] = [
-  { label: 'Comida', optA: 'Pizza', optB: 'Hamburguesas' },
-  { label: 'Plan noche', optA: 'Ver peli en casa', optB: 'Salir a tomar algo' },
-  { label: 'Actividad', optA: 'Paseo al aire libre', optB: 'Juegos / viciar' },
+const CHALLENGE_PRESETS: { label: string; optA: string; optB: string; wager?: string }[] = [
+  { label: 'Comida', optA: 'Pizza', optB: 'Hamburguesas', wager: 'El que pierde invita el postre' },
+  { label: 'Plan noche', optA: 'Ver peli en casa', optB: 'Salir a tomar algo', wager: 'El ganador elige primero' },
+  { label: 'Actividad', optA: 'Paseo al aire libre', optB: 'Juegos / viciar', wager: 'El que pierde prepara café o mate' },
 ];
 
 const AVATAR_EMOJIS = ['❤️', '🐻', '🦊', '🐱', '🐶', '✨', '🔥', '🍕', '🌙', '👑'];
@@ -171,6 +190,21 @@ function formatTimeOnly(isoString?: string | null): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function isCouponExpired(expiresAt?: string | null): boolean {
+  if (!expiresAt) return false;
+  const t = new Date(expiresAt).getTime();
+  if (Number.isNaN(t)) return false;
+  return t < Date.now();
+}
+
+function getMaxUses(coupon: CouponItem): number {
+  return Math.max(1, coupon.max_uses ?? 1);
+}
+
+function getUsesCount(coupon: CouponItem): number {
+  return Math.max(0, coupon.uses_count ?? (coupon.status === 'redeemed' ? 1 : 0));
 }
 
 function urlBase64ToUint8Array(base64String: string) {
@@ -297,6 +331,13 @@ export default function CuponeraApp() {
   const [copiedCode, setCopiedCode] = useState(false);
   const [clearingHistory, setClearingHistory] = useState(false);
 
+  // Sonido opcional (con mute)
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+
+  // Estadísticas colapsables
+  const [showStats, setShowStats] = useState<boolean>(false);
+
   const [coupleNameInput, setCoupleNameInput] = useState('Nuestra Cuponera');
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [linkingCouple, setLinkingCouple] = useState(false);
@@ -316,12 +357,15 @@ export default function CuponeraApp() {
   const [editingFolder, setEditingFolder] = useState<FolderItem | null>(null);
   const [folderNameInput, setFolderNameInput] = useState('');
 
+  // Crear / Editar cupón (incluye vencimiento y límite de usos)
   const [showCreate, setShowCreate] = useState(false);
   const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<Category>('romance');
   const [couponFolderId, setCouponFolderId] = useState<string>('');
+  const [expiresDateInput, setExpiresDateInput] = useState<string>('');
+  const [maxUsesInput, setMaxUsesInput] = useState<number>(1);
 
   const [showRoulette, setShowRoulette] = useState(false);
   const [isSpinning, setIsSpinning] = useState(false);
@@ -331,9 +375,11 @@ export default function CuponeraApp() {
   const [redeemingWinner, setRedeemingWinner] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
 
+  // Desafío 1 a 1 con apuesta + crear cupón al ganar
   const [showDuel, setShowDuel] = useState(false);
   const [duelOptionA, setDuelOptionA] = useState('');
   const [duelOptionB, setDuelOptionB] = useState('');
+  const [duelWager, setDuelWager] = useState('');
   const [isFlippingCoin, setIsFlippingCoin] = useState(false);
   const [coinRotationY, setCoinRotationY] = useState(0);
   const [coinAnimKey, setCoinAnimKey] = useState(0);
@@ -343,12 +389,88 @@ export default function CuponeraApp() {
   const loadedUserIdRef = useRef<string | null>(null);
   const loadingInFlightRef = useRef(false);
   const spinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tickIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const confettiTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const coinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const saved = window.localStorage.getItem('cuponera_sound_enabled');
+    if (saved !== null) {
+      setSoundEnabled(saved === 'true');
+    }
+  }, []);
+
+  const toggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('cuponera_sound_enabled', String(next));
+      }
+      return next;
+    });
+  };
+
+  const playTone = useCallback(
+    (kind: 'tick' | 'win' | 'coin') => {
+      if (!soundEnabled || typeof window === 'undefined') return;
+      try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!audioCtxRef.current) {
+          audioCtxRef.current = new AudioCtx();
+        }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        if (kind === 'tick') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(640, now);
+          gain.gain.setValueAtTime(0.04, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+          osc.start(now);
+          osc.stop(now + 0.05);
+        } else if (kind === 'coin') {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(880, now);
+          osc.frequency.exponentialRampToValueAtTime(1320, now + 0.14);
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+          osc.start(now);
+          osc.stop(now + 0.23);
+        } else {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(587.33, now);
+          osc.frequency.setValueAtTime(880, now + 0.09);
+          gain.gain.setValueAtTime(0.09, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+          osc.start(now);
+          osc.stop(now + 0.36);
+        }
+      } catch {
+        // Ignorar errores de audio en navegadores restrictivos
+      }
+    },
+    [soundEnabled]
+  );
+
+  const clearRouletteTimers = () => {
+    if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+    if (tickIntervalRef.current) clearInterval(tickIntervalRef.current);
+  };
+
+  useEffect(() => {
     return () => {
       if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+      if (tickIntervalRef.current) clearInterval(tickIntervalRef.current);
       if (confettiTimeoutRef.current) clearTimeout(confettiTimeoutRef.current);
       if (coinTimeoutRef.current) clearTimeout(coinTimeoutRef.current);
     };
@@ -719,6 +841,7 @@ export default function CuponeraApp() {
     return coupons.filter((c) => {
       if (c.scope !== 'shared' || c.couple_id !== coupleId) return false;
       if (c.created_by === user.id || c.status !== 'active') return false;
+      if (isCouponExpired(c.expires_at)) return false;
       if (!c.created_at) return false;
       return new Date(c.created_at).getTime() > lastSeen;
     }).length;
@@ -778,15 +901,23 @@ export default function CuponeraApp() {
     setDescription('');
     setCategory('romance');
     setCouponFolderId('');
+    setExpiresDateInput('');
+    setMaxUsesInput(1);
     setShowCreate(false);
   };
 
-  const openCreateModal = () => {
+  const openCreateModal = (prefill?: {
+    title?: string;
+    description?: string;
+    category?: Category;
+  }) => {
     setEditingCouponId(null);
-    setTitle('');
-    setDescription('');
-    setCategory('romance');
+    setTitle(prefill?.title || '');
+    setDescription(prefill?.description || '');
+    setCategory(prefill?.category || 'romance');
     setCouponFolderId(selectedFolderId !== 'ALL' ? selectedFolderId : '');
+    setExpiresDateInput('');
+    setMaxUsesInput(1);
     setShowCreate(true);
   };
 
@@ -798,6 +929,20 @@ export default function CuponeraApp() {
     setDescription(target.description);
     setCategory(target.category);
     setCouponFolderId(target.folder_id || '');
+    setMaxUsesInput(getMaxUses(target));
+    if (target.expires_at) {
+      const d = new Date(target.expires_at);
+      if (!Number.isNaN(d.getTime())) {
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        setExpiresDateInput(`${yyyy}-${mm}-${dd}`);
+      } else {
+        setExpiresDateInput('');
+      }
+    } else {
+      setExpiresDateInput('');
+    }
     setShowCreate(true);
   };
 
@@ -1010,6 +1155,13 @@ export default function CuponeraApp() {
   const resolvedDisplayName =
     profile?.display_name || user?.user_metadata?.display_name || user?.email?.split('@')[0] || 'Usuario';
 
+  const buildExpiresIso = (dateStr: string): string | null => {
+    if (!dateStr) return null;
+    const endOfDay = new Date(`${dateStr}T23:59:59`);
+    if (Number.isNaN(endOfDay.getTime())) return null;
+    return endOfDay.toISOString();
+  };
+
   const handleSaveCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !title.trim()) return;
@@ -1019,18 +1171,48 @@ export default function CuponeraApp() {
       return;
     }
 
+    const cleanMaxUses = Math.max(1, Math.min(20, Number(maxUsesInput) || 1));
+    const expiresIso = buildExpiresIso(expiresDateInput);
+
     if (editingCouponId) {
-      const { data, error } = await supabase
+      const existing = coupons.find((c) => c.id === editingCouponId);
+      const currentUses = existing ? getUsesCount(existing) : 0;
+      const nextStatus: 'active' | 'redeemed' =
+        currentUses >= cleanMaxUses ? 'redeemed' : 'active';
+
+      const baseUpdate = {
+        title: title.trim(),
+        description: description.trim(),
+        category,
+        folder_id: couponFolderId || null,
+      };
+
+      const extendedUpdate = {
+        ...baseUpdate,
+        expires_at: expiresIso,
+        max_uses: cleanMaxUses,
+        status: nextStatus,
+      };
+
+      let { data, error } = await supabase
         .from('coupons')
-        .update({
-          title: title.trim(),
-          description: description.trim(),
-          category,
-          folder_id: couponFolderId || null,
-        })
+        .update(extendedUpdate)
         .eq('id', editingCouponId)
         .select()
         .single();
+
+      if (error) {
+        const fallback = await supabase
+          .from('coupons')
+          .update(baseUpdate)
+          .eq('id', editingCouponId)
+          .select()
+          .single();
+        data = fallback.data
+          ? { ...fallback.data, expires_at: expiresIso, max_uses: cleanMaxUses, status: nextStatus }
+          : null;
+        error = fallback.error;
+      }
 
       if (!error && data) {
         setCoupons((prev) => prev.map((c) => (c.id === editingCouponId ? (data as CouponItem) : c)));
@@ -1041,7 +1223,7 @@ export default function CuponeraApp() {
       return;
     }
 
-    const payload = {
+    const basePayload = {
       title: title.trim(),
       description: description.trim(),
       category,
@@ -1050,10 +1232,33 @@ export default function CuponeraApp() {
       recipient_id: scope === 'shared' ? firstOtherMember?.id || null : user.id,
       couple_id: scope === 'shared' ? activeCoupleId : null,
       folder_id: couponFolderId || null,
-      status: 'active',
+      status: 'active' as const,
     };
 
-    const { data, error } = await supabase.from('coupons').insert(payload).select().single();
+    const extendedPayload = {
+      ...basePayload,
+      expires_at: expiresIso,
+      max_uses: cleanMaxUses,
+      uses_count: 0,
+      reaction: null,
+    };
+
+    let { data, error } = await supabase.from('coupons').insert(extendedPayload).select().single();
+
+    if (error) {
+      const fallback = await supabase.from('coupons').insert(basePayload).select().single();
+      data = fallback.data
+        ? {
+            ...fallback.data,
+            expires_at: expiresIso,
+            max_uses: cleanMaxUses,
+            uses_count: 0,
+            reaction: null,
+          }
+        : null;
+      error = fallback.error;
+    }
+
     if (!error && data) {
       setCoupons((prev) => [data as CouponItem, ...prev]);
       if (ownershipFilter === 'HISTORY') setOwnershipFilter('ALL');
@@ -1073,6 +1278,65 @@ export default function CuponeraApp() {
     }
 
     resetCouponForm();
+  };
+
+  const handleRepeatCoupon = async (sourceCoupon: CouponItem) => {
+    if (!user) return;
+    if (sourceCoupon.scope === 'shared' && !activeCoupleId) {
+      setToast('Vinculá un espacio compartido para repetir este cupón.');
+      return;
+    }
+
+    const basePayload = {
+      title: sourceCoupon.title,
+      description: sourceCoupon.description || '',
+      category: sourceCoupon.category,
+      scope: sourceCoupon.scope,
+      created_by: user.id,
+      recipient_id:
+        sourceCoupon.scope === 'shared' ? firstOtherMember?.id || sourceCoupon.recipient_id : user.id,
+      couple_id: sourceCoupon.scope === 'shared' ? activeCoupleId || sourceCoupon.couple_id : null,
+      folder_id: sourceCoupon.folder_id || null,
+      status: 'active' as const,
+    };
+
+    const maxUses = getMaxUses(sourceCoupon);
+    let { data, error } = await supabase
+      .from('coupons')
+      .insert({ ...basePayload, max_uses: maxUses, uses_count: 0, expires_at: null, reaction: null })
+      .select()
+      .single();
+
+    if (error) {
+      const fallback = await supabase.from('coupons').insert(basePayload).select().single();
+      data = fallback.data ? { ...fallback.data, max_uses: maxUses, uses_count: 0 } : null;
+      error = fallback.error;
+    }
+
+    if (!error && data) {
+      setCoupons((prev) => [data as CouponItem, ...prev]);
+      setOwnershipFilter('ALL');
+      playTone('coin');
+      setToast(`¡Cupón "${sourceCoupon.title}" listo de nuevo en disponibles!`);
+    } else {
+      setToast('No se pudo repetir el cupón.');
+    }
+  };
+
+  const handleSetReaction = async (couponId: string, emoji: string) => {
+    const target = coupons.find((c) => c.id === couponId);
+    if (!target) return;
+    const nextReaction = target.reaction === emoji ? null : emoji;
+
+    setCoupons((prev) =>
+      prev.map((c) => (c.id === couponId ? { ...c, reaction: nextReaction } : c))
+    );
+    playTone('tick');
+
+    await supabase
+      .from('coupons')
+      .update({ reaction: nextReaction })
+      .eq('id', couponId);
   };
 
   const handleSendPersonalToPartner = async (couponId: string) => {
@@ -1112,24 +1376,67 @@ export default function CuponeraApp() {
   const handleRedeem = async (id: string, note?: string) => {
     if (!user) return;
     const target = coupons.find((c) => c.id === id);
+    if (!target) return;
+
+    if (isCouponExpired(target.expires_at)) {
+      setToast('Este cupón ya venció y no se puede canjear.');
+      return;
+    }
+
+    const prevStatus = target.status;
+    const prevUses = getUsesCount(target);
+    const maxUses = getMaxUses(target);
+    const nextUses = prevUses + 1;
+    const isFullyRedeemed = nextUses >= maxUses;
+
     const nowIso = new Date().toISOString();
     const cleanNote = note?.trim() || null;
 
-    const { data, error } = await supabase
+    const baseUpdate = {
+      status: isFullyRedeemed ? ('redeemed' as const) : ('active' as const),
+      redeemed_at: nowIso,
+      redeemed_by: user.id,
+      redemption_note: cleanNote,
+    };
+
+    const extendedUpdate = {
+      ...baseUpdate,
+      uses_count: nextUses,
+    };
+
+    let { data, error } = await supabase
       .from('coupons')
-      .update({
-        status: 'redeemed',
-        redeemed_at: nowIso,
-        redeemed_by: user.id,
-        redemption_note: cleanNote,
-      })
+      .update(extendedUpdate)
       .eq('id', id)
       .select()
       .single();
 
-    if (!error && data && target) {
+    if (error) {
+      const fallback = await supabase
+        .from('coupons')
+        .update(baseUpdate)
+        .eq('id', id)
+        .select()
+        .single();
+      data = fallback.data
+        ? { ...fallback.data, uses_count: nextUses, max_uses: maxUses }
+        : null;
+      error = fallback.error;
+    }
+
+    if (!error && data) {
       setCoupons((prev) => prev.map((c) => (c.id === id ? (data as CouponItem) : c)));
-      setUndoRedeem({ couponId: target.id, couponTitle: target.title });
+      setUndoRedeem({
+        couponId: target.id,
+        couponTitle: target.title,
+        previousStatus: prevStatus,
+        previousUsesCount: prevUses,
+        previousRedeemedAt: target.redeemed_at,
+        previousRedeemedBy: target.redeemed_by || null,
+        previousNote: target.redemption_note || null,
+      });
+
+      playTone('win');
 
       if (target.couple_id) {
         triggerCouplePush(
@@ -1141,7 +1448,8 @@ export default function CuponeraApp() {
 
       const creatorProfile = allRelatedProfiles.find((m) => m.id === target.created_by);
       const notifyEmail = creatorProfile?.email || user.email;
-      const baseMsg = `Canjeaste "${target.title}".`;
+      const usageText = maxUses > 1 ? ` (uso ${nextUses}/${maxUses})` : '';
+      const baseMsg = `Canjeaste "${target.title}"${usageText}.`;
 
       if (!notifyEmail) {
         setToast(`${baseMsg} (Sin correo registrado para avisar.)`);
@@ -1182,21 +1490,36 @@ export default function CuponeraApp() {
     if (!undoRedeem || undoing) return;
     setUndoing(true);
 
-    const { data, error } = await supabase
+    const baseRestore = {
+      status: undoRedeem.previousStatus,
+      redeemed_at: undoRedeem.previousRedeemedAt,
+      redeemed_by: undoRedeem.previousRedeemedBy,
+      redemption_note: undoRedeem.previousNote,
+    };
+
+    let { data, error } = await supabase
       .from('coupons')
-      .update({
-        status: 'active',
-        redeemed_at: null,
-        redeemed_by: null,
-        redemption_note: null,
-      })
+      .update({ ...baseRestore, uses_count: undoRedeem.previousUsesCount })
       .eq('id', undoRedeem.couponId)
       .select()
       .single();
 
+    if (error) {
+      const fallback = await supabase
+        .from('coupons')
+        .update(baseRestore)
+        .eq('id', undoRedeem.couponId)
+        .select()
+        .single();
+      data = fallback.data ? { ...fallback.data, uses_count: undoRedeem.previousUsesCount } : null;
+      error = fallback.error;
+    }
+
     if (!error && data) {
-      setCoupons((prev) => prev.map((c) => (c.id === undoRedeem.couponId ? (data as CouponItem) : c)));
-      setToast(`Canje deshecho: "${undoRedeem.couponTitle}" volvió a disponible.`);
+      setCoupons((prev) =>
+        prev.map((c) => (c.id === undoRedeem.couponId ? (data as CouponItem) : c))
+      );
+      setToast(`Canje deshecho: "${undoRedeem.couponTitle}" volvió a su estado anterior.`);
       setUndoRedeem(null);
     } else {
       setToast('No se pudo deshacer el canje.');
@@ -1211,33 +1534,6 @@ export default function CuponeraApp() {
     if (undoRedeem?.couponId === id) {
       setUndoRedeem(null);
     }
-  };
-
-  const handleClearHistory = async () => {
-    if (!user || visibleCoupons.length === 0) return;
-
-    const confirmed = window.confirm(
-      `¿Seguro que querés borrar ${visibleCoupons.length} ${
-        visibleCoupons.length === 1 ? 'cupón del historial' : 'cupones del historial'
-      }? Esta acción no se puede deshacer.`
-    );
-    if (!confirmed) return;
-
-    setClearingHistory(true);
-    const idsToDelete = visibleCoupons.map((c) => c.id);
-    const { error } = await supabase.from('coupons').delete().in('id', idsToDelete);
-
-    if (error) {
-      setUndoRedeem(null);
-      setToast('No se pudo borrar el historial.');
-    } else {
-      setCoupons((prev) => prev.filter((c) => !idsToDelete.includes(c.id)));
-      if (undoRedeem && idsToDelete.includes(undoRedeem.couponId)) {
-        setUndoRedeem(null);
-      }
-      setToast('Historial borrado.');
-    }
-    setClearingHistory(false);
   };
 
   if (authLoading) {
@@ -1350,8 +1646,13 @@ export default function CuponeraApp() {
     scope === 'personal' ? c.scope === 'personal' : c.scope === 'shared' && c.couple_id === activeCoupleId
   );
 
-  const activeScopedCoupons = scopedCoupons.filter((c) => c.status === 'active');
-  const historyScopedCoupons = scopedCoupons.filter((c) => c.status === 'redeemed');
+  // Activos: estado active y no vencidos (los vencidos o ya canjeados por completo pasan al historial)
+  const activeScopedCoupons = scopedCoupons.filter(
+    (c) => c.status === 'active' && !isCouponExpired(c.expires_at)
+  );
+  const historyScopedCoupons = scopedCoupons.filter(
+    (c) => c.status === 'redeemed' || isCouponExpired(c.expires_at)
+  );
 
   const isHistoryView = ownershipFilter === 'HISTORY';
 
@@ -1391,6 +1692,79 @@ export default function CuponeraApp() {
       return 0;
     });
 
+  // Estadísticas del espacio o perfil actual
+  const stats = useMemo(() => {
+    const redeemedList = scopedCoupons
+      .filter((c) => c.status === 'redeemed')
+      .sort((a, b) => {
+        const ta = a.redeemed_at ? new Date(a.redeemed_at).getTime() : 0;
+        const tb = b.redeemed_at ? new Date(b.redeemed_at).getTime() : 0;
+        return tb - ta;
+      });
+
+    const catCounts: Record<Category, number> = {
+      romance: 0,
+      comida: 0,
+      comodin: 0,
+      picante: 0,
+      relax: 0,
+    };
+
+    for (const c of redeemedList) {
+      catCounts[c.category] = (catCounts[c.category] || 0) + 1;
+    }
+
+    let topCategory: Category | null = null;
+    let maxCatCount = 0;
+    (Object.keys(catCounts) as Category[]).forEach((k) => {
+      if (catCounts[k] > maxCatCount) {
+        maxCatCount = catCounts[k];
+        topCategory = k;
+      }
+    });
+
+    const createdByMe = scopedCoupons.filter((c) => c.created_by === user.id).length;
+    const createdByPartner = scopedCoupons.filter((c) => c.created_by !== user.id).length;
+    const lastPlan = redeemedList[0] || null;
+
+    return {
+      totalCoupons: scopedCoupons.length,
+      redeemedCount: redeemedList.length,
+      createdByMe,
+      createdByPartner,
+      topCategoryLabel: topCategory ? getCategoryMeta(topCategory).label : 'Sin datos aún',
+      lastPlanTitle: lastPlan ? lastPlan.title : 'Ninguno todavía',
+      lastPlanDate: lastPlan?.redeemed_at ? formatDateLabel(lastPlan.redeemed_at) : null,
+    };
+  }, [scopedCoupons, user.id]);
+
+  const handleClearHistory = async () => {
+    if (!user || visibleCoupons.length === 0) return;
+
+    const confirmed = window.confirm(
+      `¿Seguro que querés borrar ${visibleCoupons.length} ${
+        visibleCoupons.length === 1 ? 'cupón del historial' : 'cupones del historial'
+      }? Esta acción no se puede deshacer.`
+    );
+    if (!confirmed) return;
+
+    setClearingHistory(true);
+    const idsToDelete = visibleCoupons.map((c) => c.id);
+    const { error } = await supabase.from('coupons').delete().in('id', idsToDelete);
+
+    if (error) {
+      setUndoRedeem(null);
+      setToast('No se pudo borrar el historial.');
+    } else {
+      setCoupons((prev) => prev.filter((c) => !idsToDelete.includes(c.id)));
+      if (undoRedeem && idsToDelete.includes(undoRedeem.couponId)) {
+        setUndoRedeem(null);
+      }
+      setToast('Historial borrado.');
+    }
+    setClearingHistory(false);
+  };
+
   const roulettePool = !isHistoryView ? visibleCoupons : [];
   const wheelSlices = roulettePool.slice(0, 12);
 
@@ -1408,7 +1782,7 @@ export default function CuponeraApp() {
   };
 
   const closeRouletteModal = () => {
-    if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+    clearRouletteTimers();
     if (confettiTimeoutRef.current) clearTimeout(confettiTimeoutRef.current);
     setShowConfetti(false);
     setIsSpinning(false);
@@ -1442,6 +1816,7 @@ export default function CuponeraApp() {
     setDuelWinnerSide(null);
     setIsFlippingCoin(true);
     setCoinAnimKey((k) => k + 1);
+    playTone('coin');
 
     const winner: 'A' | 'B' = Math.random() < 0.5 ? 'A' : 'B';
     const currentMod = ((coinRotationY % 360) + 360) % 360;
@@ -1456,11 +1831,26 @@ export default function CuponeraApp() {
     coinTimeoutRef.current = setTimeout(() => {
       setIsFlippingCoin(false);
       setDuelWinnerSide(winner);
+      playTone('win');
     }, 2550);
+  };
+
+  const handleCreateCouponFromDuel = () => {
+    if (!winnerOptionText) return;
+    const wagerText = duelWager.trim();
+    closeDuelModal();
+    openCreateModal({
+      title: winnerOptionText,
+      description: wagerText
+        ? `Ganador del Desafío 1 a 1 (${duelOptionA.trim()} vs ${duelOptionB.trim()}). Apuesta: ${wagerText}.`
+        : `Ganador del Desafío 1 a 1 (${duelOptionA.trim()} vs ${duelOptionB.trim()}).`,
+      category: 'comodin',
+    });
   };
 
   const handleSpinRoulette = () => {
     if (isSpinning || roulettePool.length === 0) return;
+    clearRouletteTimers();
     if (confettiTimeoutRef.current) clearTimeout(confettiTimeoutRef.current);
     setShowConfetti(false);
     setIsSpinning(true);
@@ -1483,10 +1873,19 @@ export default function CuponeraApp() {
 
     setRouletteAngle(nextAngle);
 
-    if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+    let tickCount = 0;
+    tickIntervalRef.current = setInterval(() => {
+      tickCount += 1;
+      if (tickCount < 24) {
+        playTone('tick');
+      }
+    }, 115);
+
     spinTimeoutRef.current = setTimeout(() => {
+      if (tickIntervalRef.current) clearInterval(tickIntervalRef.current);
       setIsSpinning(false);
       setRouletteWinner(chosenCoupon);
+      playTone('win');
       setShowConfetti(true);
       confettiTimeoutRef.current = setTimeout(() => {
         setShowConfetti(false);
@@ -1556,6 +1955,18 @@ export default function CuponeraApp() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleSound}
+              title={soundEnabled ? 'Silenciar sonidos' : 'Activar sonidos'}
+              className={`p-2 rounded-xl border transition cursor-pointer ${
+                soundEnabled
+                  ? 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
+                  : 'bg-white border-slate-200 text-slate-400 hover:text-slate-700'
+              }`}
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
             {deferredInstallPrompt && (
               <button
                 onClick={handleInstallPwa}
@@ -1585,7 +1996,7 @@ export default function CuponeraApp() {
             )}
             {!(scope === 'shared' && !activeCouple) && (
               <button
-                onClick={openCreateModal}
+                onClick={() => openCreateModal()}
                 className="flex items-center gap-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" /> {scope === 'shared' ? 'Regalar' : 'Nuevo'}
@@ -1832,6 +2243,65 @@ export default function CuponeraApp() {
                 Cerrar
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Estadísticas rápidas */}
+        {!(scope === 'shared' && !activeCouple) && (
+          <div className="rounded-2xl bg-white border border-slate-200 p-3.5">
+            <button
+              type="button"
+              onClick={() => setShowStats((prev) => !prev)}
+              className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+                  <BarChart3 className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-extrabold text-slate-900">
+                    Estadísticas · {stats.redeemedCount} canjeados de {stats.totalCoupons}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Top: {stats.topCategoryLabel}
+                  </p>
+                </div>
+              </div>
+              <span className="text-slate-500">
+                {showStats ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </span>
+            </button>
+
+            {showStats && (
+              <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded-xl bg-slate-50 p-2.5">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Creados por vos</p>
+                  <p className="text-sm font-extrabold text-slate-900 mt-0.5">{stats.createdByMe}</p>
+                </div>
+                {scope === 'shared' ? (
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-slate-400">De tu pareja / grupo</p>
+                    <p className="text-sm font-extrabold text-slate-900 mt-0.5">
+                      {stats.createdByPartner}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-slate-400">Canjeados</p>
+                    <p className="text-sm font-extrabold text-slate-900 mt-0.5">
+                      {stats.redeemedCount}
+                    </p>
+                  </div>
+                )}
+                <div className="col-span-2 rounded-xl bg-rose-50/60 border border-rose-100 p-2.5">
+                  <p className="text-[10px] font-bold uppercase text-rose-600">Último plan canjeado</p>
+                  <p className="text-xs font-extrabold text-slate-900 mt-0.5 truncate">
+                    {stats.lastPlanTitle}
+                    {stats.lastPlanDate ? ` · ${stats.lastPlanDate}` : ''}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2084,7 +2554,7 @@ export default function CuponeraApp() {
                   Historial ({visibleCoupons.length})
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Cupones canjeados en {scope === 'shared' ? activeCouple?.name : 'tu perfil'}
+                  Canjeados o vencidos en {scope === 'shared' ? activeCouple?.name : 'tu perfil'}
                 </p>
               </div>
 
@@ -2105,7 +2575,7 @@ export default function CuponeraApp() {
               <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-1.5">
                 <p className="text-sm font-bold text-slate-700">No hay cupones en el historial.</p>
                 <p className="text-xs text-slate-500">
-                  Cuando canjees un cupón va a aparecer acá con su fecha, hora y nota.
+                  Cuando canjees un cupón va a aparecer acá con su fecha, hora, reacción y botón para repetir.
                 </p>
               </div>
             ) : (
@@ -2115,8 +2585,9 @@ export default function CuponeraApp() {
                 const redeemerProfile = allRelatedProfiles.find((m) => m.id === coupon.redeemed_by);
                 const redeemerStyle = getAvatarStyle(redeemerProfile?.avatar_color);
                 const catMeta = getCategoryMeta(coupon.category);
-                const dateStr = formatDateLabel(coupon.redeemed_at);
-                const timeStr = formatTimeOnly(coupon.redeemed_at);
+                const expired = isCouponExpired(coupon.expires_at);
+                const dateStr = formatDateLabel(coupon.redeemed_at || coupon.expires_at);
+                const timeStr = coupon.redeemed_at ? formatTimeOnly(coupon.redeemed_at) : '';
                 const creatorName =
                   coupon.created_by === user.id
                     ? 'vos'
@@ -2133,7 +2604,14 @@ export default function CuponeraApp() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h3 className="text-sm font-extrabold text-slate-900">{coupon.title}</h3>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h3 className="text-sm font-extrabold text-slate-900">{coupon.title}</h3>
+                          {expired && coupon.status !== 'redeemed' && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                              Vencido
+                            </span>
+                          )}
+                        </div>
                         {coupon.description && (
                           <p className="text-xs text-slate-500 mt-0.5">{coupon.description}</p>
                         )}
@@ -2161,7 +2639,38 @@ export default function CuponeraApp() {
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px] text-slate-500">
+                    {/* Reacciones + Guardar para repetir */}
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-1">
+                        {QUICK_REACTIONS.map((emoji) => {
+                          const active = coupon.reaction === emoji;
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() => handleSetReaction(coupon.id, emoji)}
+                              className={`px-2 py-1 rounded-lg text-xs border transition cursor-pointer ${
+                                active
+                                  ? 'bg-rose-50 border-rose-300 scale-105 font-bold'
+                                  : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {emoji}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRepeatCoupon(coupon)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
+                      >
+                        <Repeat className="w-3 h-3" /> Repetir cupón
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
                       <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
                         <span
                           className={`w-5 h-5 rounded-full inline-flex items-center justify-center text-[10px] ${redeemerStyle.bg}`}
@@ -2169,7 +2678,9 @@ export default function CuponeraApp() {
                           {redeemerProfile?.avatar_emoji || '✅'}
                         </span>
                         <span>
-                          Canjeado por {redeemerName}
+                          {coupon.redeemed_by
+                            ? `Canjeado por ${redeemerName}`
+                            : 'Sin canjear'}
                           {scope === 'shared' ? ` · De ${creatorName}` : ''}
                         </span>
                       </div>
@@ -2232,31 +2743,56 @@ export default function CuponeraApp() {
                 }`
               : undefined;
 
+            const maxUses = getMaxUses(coupon);
+            const usesCount = getUsesCount(coupon);
+            const extraBadges: string[] = [];
+            if (maxUses > 1) {
+              extraBadges.push(`Usos: ${usesCount}/${maxUses}`);
+            }
+            if (coupon.expires_at) {
+              extraBadges.push(`Vence ${formatDateLabel(coupon.expires_at)}`);
+            }
+
             return (
-              <CouponCard
-                key={coupon.id}
-                id={coupon.id}
-                title={coupon.title}
-                description={coupon.description}
-                category={coupon.category}
-                folder={folderObj?.name}
-                status={coupon.status}
-                canRedeem={canRedeem}
-                isMine={isCreatedByMe}
-                ownershipBadge={ownershipBadge}
-                authorLabel={authorLabel}
-                redeemedAt={coupon.redeemed_at || undefined}
-                redeemedByLabel={redeemedByLabel}
-                redemptionNote={coupon.redemption_note || undefined}
-                onRedeem={handleRedeem}
-                onEdit={isCreatedByMe || scope === 'personal' ? openEditCouponModal : undefined}
-                onDelete={isCreatedByMe ? handleDeleteCoupon : undefined}
-                onSendToPartner={
-                  scope === 'personal' && coupon.status === 'active' && activeCouple
-                    ? handleSendPersonalToPartner
-                    : undefined
-                }
-              />
+              <div key={coupon.id} className="space-y-1.5">
+                {extraBadges.length > 0 && (
+                  <div className="flex items-center gap-2 px-1 text-[11px] font-bold text-slate-600">
+                    {maxUses > 1 && (
+                      <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
+                        <Flame className="w-3 h-3" /> {extraBadges[0]}
+                      </span>
+                    )}
+                    {coupon.expires_at && (
+                      <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                        <Timer className="w-3 h-3" /> Vence {formatDateLabel(coupon.expires_at)}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <CouponCard
+                  id={coupon.id}
+                  title={coupon.title}
+                  description={coupon.description}
+                  category={coupon.category}
+                  folder={folderObj?.name}
+                  status={coupon.status}
+                  canRedeem={canRedeem}
+                  isMine={isCreatedByMe}
+                  ownershipBadge={ownershipBadge}
+                  authorLabel={authorLabel}
+                  redeemedAt={coupon.redeemed_at || undefined}
+                  redeemedByLabel={redeemedByLabel}
+                  redemptionNote={coupon.redemption_note || undefined}
+                  onRedeem={handleRedeem}
+                  onEdit={isCreatedByMe || scope === 'personal' ? openEditCouponModal : undefined}
+                  onDelete={isCreatedByMe ? handleDeleteCoupon : undefined}
+                  onSendToPartner={
+                    scope === 'personal' && coupon.status === 'active' && activeCouple
+                      ? handleSendPersonalToPartner
+                      : undefined
+                  }
+                />
+              </div>
             );
           })
         )}
@@ -2388,6 +2924,7 @@ export default function CuponeraApp() {
                   onClick={() => {
                     setDuelOptionA(preset.optA);
                     setDuelOptionB(preset.optB);
+                    if (preset.wager) setDuelWager(preset.wager);
                     setDuelWinnerSide(null);
                     setDuelError(null);
                   }}
@@ -2432,6 +2969,20 @@ export default function CuponeraApp() {
                   className="w-full rounded-xl border border-indigo-200 bg-indigo-50/40 px-3 py-2 text-xs font-semibold text-slate-900"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Apuesta o regla del desafío (opcional)
+              </label>
+              <input
+                type="text"
+                disabled={isFlippingCoin}
+                value={duelWager}
+                onChange={(e) => setDuelWager(e.target.value)}
+                placeholder="Ej: El que pierde lava los platos o invita algo"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900"
+              />
             </div>
 
             {duelError && <p className="text-xs font-bold text-red-600">{duelError}</p>}
@@ -2503,6 +3054,18 @@ export default function CuponeraApp() {
                   ¡Ganó el desafío! ({duelWinnerSide === 'A' ? 'Opción 1' : 'Opción 2'})
                 </p>
                 <h3 className="text-base font-extrabold text-slate-900">{winnerOptionText}</h3>
+                {duelWager.trim() && (
+                  <p className="text-xs text-slate-600">Apuesta: &ldquo;{duelWager.trim()}&rdquo;</p>
+                )}
+                {!(scope === 'shared' && !activeCouple) && (
+                  <button
+                    type="button"
+                    onClick={handleCreateCouponFromDuel}
+                    className="w-full inline-flex items-center justify-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 rounded-xl text-xs transition cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Crear cupón con este resultado
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleFlipCoin}
@@ -2890,6 +3453,36 @@ export default function CuponeraApp() {
                         {f.name}
                       </option>
                     ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Vencimiento (opcional)
+                  </label>
+                  <input
+                    type="date"
+                    value={expiresDateInput}
+                    onChange={(e) => setExpiresDateInput(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Cantidad de usos
+                  </label>
+                  <select
+                    value={maxUsesInput}
+                    onChange={(e) => setMaxUsesInput(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
+                  >
+                    <option value={1}>1 uso (clásico)</option>
+                    <option value={2}>2 usos</option>
+                    <option value={3}>3 usos</option>
+                    <option value={5}>5 usos</option>
                   </select>
                 </div>
               </div>
