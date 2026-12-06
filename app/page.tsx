@@ -232,6 +232,33 @@ function describeSectorPath(cx: number, cy: number, r: number, startAngle: numbe
   );
 }
 
+function formatWheelLines(title: string, maxLines = 2, maxCharsPerLine = 11): string[] {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return ['Cupón'];
+
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxCharsPerLine) {
+      current = candidate;
+    } else {
+      if (current) {
+        lines.push(current);
+      }
+      current = word.length > maxCharsPerLine ? word.slice(0, maxCharsPerLine) : word;
+      if (lines.length >= maxLines) break;
+    }
+  }
+
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  }
+
+  return lines.slice(0, maxLines);
+}
+
 export default function CuponeraApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -2287,16 +2314,19 @@ export default function CuponeraApp() {
                     {wheelSlices.length === 1 ? (
                       <g>
                         <circle cx="100" cy="100" r="98" fill={ROULETTE_COLORS[0]} />
-                        <text
-                          x="100"
-                          y="64"
-                          fill="#ffffff"
-                          fontSize="11"
-                          fontWeight="800"
-                          textAnchor="middle"
-                        >
-                          {wheelSlices[0].title.slice(0, 18)}
-                        </text>
+                        {formatWheelLines(wheelSlices[0].title, 2, 16).map((line, lineIdx) => (
+                          <text
+                            key={lineIdx}
+                            x="100"
+                            y={54 + lineIdx * 13}
+                            fill="#ffffff"
+                            fontSize="10.5"
+                            fontWeight="800"
+                            textAnchor="middle"
+                          >
+                            {line}
+                          </text>
+                        ))}
                       </g>
                     ) : (
                       wheelSlices.map((item, idx) => {
@@ -2304,9 +2334,12 @@ export default function CuponeraApp() {
                         const startAngle = idx * sliceAngle;
                         const endAngle = startAngle + sliceAngle;
                         const midAngle = startAngle + sliceAngle / 2;
-                        const textPos = polarToCartesian(100, 100, 62, midAngle);
-                        const label =
-                          item.title.length > 13 ? `${item.title.slice(0, 12)}…` : item.title;
+                        const radiusPos = wheelSlices.length <= 6 ? 63 : 66;
+                        const textPos = polarToCartesian(100, 100, radiusPos, midAngle);
+                        const fontSize =
+                          wheelSlices.length <= 4 ? 8.8 : wheelSlices.length <= 7 ? 7.8 : 6.8;
+                        const maxChars = wheelSlices.length <= 6 ? 11 : 9;
+                        const lines = formatWheelLines(item.title, 2, maxChars);
 
                         return (
                           <g key={item.id}>
@@ -2316,18 +2349,30 @@ export default function CuponeraApp() {
                               stroke="#ffffff"
                               strokeWidth="1.5"
                             />
-                            <text
-                              x={textPos.x}
-                              y={textPos.y}
-                              fill="#ffffff"
-                              fontSize="8.5"
-                              fontWeight="800"
-                              textAnchor="middle"
-                              dominantBaseline="middle"
-                              transform={`rotate(${midAngle - 90}, ${textPos.x}, ${textPos.y})`}
-                            >
-                              {label}
-                            </text>
+                            <g transform={`translate(${textPos.x}, ${textPos.y}) rotate(${midAngle})`}>
+                              {lines.map((line, lineIdx) => {
+                                const yOffset =
+                                  lines.length === 1
+                                    ? 0
+                                    : lineIdx === 0
+                                    ? -(fontSize * 0.58)
+                                    : fontSize * 0.58;
+                                return (
+                                  <text
+                                    key={lineIdx}
+                                    x={0}
+                                    y={yOffset}
+                                    fill="#ffffff"
+                                    fontSize={fontSize}
+                                    fontWeight="800"
+                                    textAnchor="middle"
+                                    dominantBaseline="middle"
+                                  >
+                                    {line}
+                                  </text>
+                                );
+                              })}
+                            </g>
                           </g>
                         );
                       })
