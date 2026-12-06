@@ -111,6 +111,21 @@ const ROULETTE_COLORS = [
   '#ea580c',
 ];
 
+const CONFETTI_PIECES = [
+  { left: '6%', delay: '0ms', duration: '2100ms', color: '#e11d48', rot: '140deg' },
+  { left: '14%', delay: '120ms', duration: '2400ms', color: '#f59e0b', rot: '220deg' },
+  { left: '22%', delay: '60ms', duration: '1950ms', color: '#10b981', rot: '-160deg' },
+  { left: '30%', delay: '200ms', duration: '2300ms', color: '#4f46e5', rot: '190deg' },
+  { left: '38%', delay: '40ms', duration: '2050ms', color: '#ec4899', rot: '-210deg' },
+  { left: '46%', delay: '160ms', duration: '2450ms', color: '#0284c7', rot: '175deg' },
+  { left: '54%', delay: '90ms', duration: '2150ms', color: '#eab308', rot: '-145deg' },
+  { left: '62%', delay: '220ms', duration: '2350ms', color: '#8b5cf6', rot: '240deg' },
+  { left: '70%', delay: '30ms', duration: '2000ms', color: '#e11d48', rot: '-185deg' },
+  { left: '78%', delay: '140ms', duration: '2250ms', color: '#10b981', rot: '165deg' },
+  { left: '86%', delay: '80ms', duration: '2400ms', color: '#f97316', rot: '-230deg' },
+  { left: '94%', delay: '180ms', duration: '2100ms', color: '#ec4899', rot: '155deg' },
+];
+
 const AVATAR_EMOJIS = ['❤️', '🐻', '🦊', '🐱', '🐶', '✨', '🔥', '🍕', '🌙', '👑'];
 
 const AVATAR_COLORS: { id: string; bg: string; ring: string }[] = [
@@ -279,14 +294,17 @@ export default function CuponeraApp() {
   const [rouletteWinner, setRouletteWinner] = useState<CouponItem | null>(null);
   const [rouletteNote, setRouletteNote] = useState('');
   const [redeemingWinner, setRedeemingWinner] = useState(false);
+  const [showConfetti, setShowConfetti] = useState(false);
 
   const loadedUserIdRef = useRef<string | null>(null);
   const loadingInFlightRef = useRef(false);
   const spinTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confettiTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+      if (confettiTimeoutRef.current) clearTimeout(confettiTimeoutRef.current);
     };
   }, []);
 
@@ -1335,6 +1353,8 @@ export default function CuponeraApp() {
       setToast('No hay cupones disponibles en esta vista para sortear.');
       return;
     }
+    if (confettiTimeoutRef.current) clearTimeout(confettiTimeoutRef.current);
+    setShowConfetti(false);
     setRouletteWinner(null);
     setRouletteNote('');
     setIsSpinning(false);
@@ -1343,12 +1363,16 @@ export default function CuponeraApp() {
 
   const closeRouletteModal = () => {
     if (spinTimeoutRef.current) clearTimeout(spinTimeoutRef.current);
+    if (confettiTimeoutRef.current) clearTimeout(confettiTimeoutRef.current);
+    setShowConfetti(false);
     setIsSpinning(false);
     setShowRoulette(false);
   };
 
   const handleSpinRoulette = () => {
     if (isSpinning || roulettePool.length === 0) return;
+    if (confettiTimeoutRef.current) clearTimeout(confettiTimeoutRef.current);
+    setShowConfetti(false);
     setIsSpinning(true);
     setRouletteWinner(null);
     setRouletteNote('');
@@ -1373,6 +1397,10 @@ export default function CuponeraApp() {
     spinTimeoutRef.current = setTimeout(() => {
       setIsSpinning(false);
       setRouletteWinner(chosenCoupon);
+      setShowConfetti(true);
+      confettiTimeoutRef.current = setTimeout(() => {
+        setShowConfetti(false);
+      }, 3500);
     }, 3250);
   };
 
@@ -1381,9 +1409,7 @@ export default function CuponeraApp() {
     setRedeemingWinner(true);
     await handleRedeem(rouletteWinner.id, rouletteNote);
     setRedeemingWinner(false);
-    setShowRoulette(false);
-    setRouletteWinner(null);
-    setRouletteNote('');
+    closeRouletteModal();
   };
 
   const memberNames = otherMembers
@@ -2187,8 +2213,41 @@ export default function CuponeraApp() {
       </section>
 
       {showRoulette && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-xl">
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 overflow-hidden">
+          <style>{`
+            @keyframes cuponeraConfettiFall {
+              0% {
+                transform: translateY(-20px) rotate(0deg);
+                opacity: 1;
+              }
+              100% {
+                transform: translateY(85vh) rotate(var(--confetti-rot, 180deg));
+                opacity: 0;
+              }
+            }
+          `}</style>
+
+          {showConfetti && (
+            <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden">
+              {CONFETTI_PIECES.map((piece, idx) => (
+                <span
+                  key={idx}
+                  style={{
+                    left: piece.left,
+                    top: '-12px',
+                    width: idx % 2 === 0 ? '9px' : '7px',
+                    height: idx % 2 === 0 ? '14px' : '10px',
+                    backgroundColor: piece.color,
+                    ['--confetti-rot' as string]: piece.rot,
+                    animation: `cuponeraConfettiFall ${piece.duration} ease-in ${piece.delay} forwards`,
+                  }}
+                  className="absolute rounded-xs block"
+                />
+              ))}
+            </div>
+          )}
+
+          <div className="relative z-10 w-full max-w-sm bg-white rounded-3xl p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-xl">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center">
